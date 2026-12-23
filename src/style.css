@@ -1141,3 +1141,40 @@ dialog:has(.connection) {
     grid-template-columns: minmax(0, 1fr) 74px;
   }
 }
+.sync-withdraw {
+  color: var(--bad);
+  font-size: 13px;
+  padding: 7px 5px;
+  flex: none;
+}
+.sync-withdraw:hover {
+  background: var(--soft);
+  color: var(--bad);
+}
+.withdraw-confirm .path a {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--green);
+  font-size: 13px;
+}
+.withdraw-confirm p {
+  font-size: 13px;
+  line-height: 1.7;
+}
+.sync-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+@media (max-width: 460px) {
+  .sync-item {
+    flex-wrap: wrap;
+  }
+  .sync-actions {
+    flex-basis: 100%;
+    margin-top: 4px;
+  }
+  .sync-withdraw {
+    margin-left: auto;
+  }
+}

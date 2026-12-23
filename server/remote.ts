@@ -236,7 +236,7 @@ export async function planSync(
     })
   }
   for (const [key, hash] of files)
-    items.push({ key, title: key, hash, state: 'remote' })
+    items.push({ key, title: key, hash, previous: hash, state: 'remote' })
   return { base: remote.base, target: remote.target, items }
 }
 
@@ -255,6 +255,12 @@ export async function syncOne(
     !validHash.test(hash)
   )
     throw new Invalid('同步参数有误')
+  if (op === 'withdraw') {
+    // The receiver compares the supplied remote digest under its file lock.
+    // The local publication is independent and may already have changed.
+    await remote.send({ op, key, hash })
+    return { ok: true }
+  }
   const row = store.db
     .prepare('SELECT id FROM photos WHERE published=? AND deleted IS NULL')
     .get(key)
@@ -274,8 +280,6 @@ export async function syncOne(
         throw new Invalid('无法确认旧版本，请刷新')
       await remote.send({ op, key, hash, previous }, current.data)
     } else await remote.send({ op, key, hash }, current.data)
-  } else if (op === 'withdraw' && !row) {
-    await remote.send({ op, key, hash })
   } else throw new Invalid('发布状态已变化，请刷新')
   return { ok: true }
 }

@@ -74,7 +74,7 @@ type Modal =
   | { kind: 'action'; action: Action; ids: string[] }
 const actionText = {
   publish: '发布到本地',
-  withdraw: '撤回发布',
+  withdraw: '撤回本地发布',
   restore: '恢复',
   trash: '移至回收站',
   purge: '永久删除',
@@ -870,7 +870,7 @@ function App() {
                           </button>
                         )}
                         <button onClick={() => ask('withdraw', selected)}>
-                          撤回
+                          撤回本地
                         </button>
                       </>
                     ) : (
@@ -1285,7 +1285,7 @@ function Inspector({
                     <CheckCircle2 />
                     已发布到本机
                     <button onClick={() => ask('withdraw', [p.id])}>
-                      撤回
+                      撤回本地
                     </button>
                   </div>
                   <div className="row">

@@ -35,7 +35,11 @@ test('同步只发送已发布的 WebP，跳过一致项，拒绝过期请求和
         assert.equal((await sharp(bytes).metadata()).format, 'webp')
         assert.equal((await sharp(bytes).metadata()).exif, undefined)
         files[key] = hash
-      } else delete files[key]
+      } else {
+        assert.equal(op, 'withdraw')
+        assert.equal(hash, files[key])
+        delete files[key]
+      }
     },
   }
   const plan = async () => (await planSync(store, remote)).items
@@ -54,7 +58,11 @@ test('同步只发送已发布的 WebP，跳过一致项，拒绝过期请求和
   await assert.rejects(syncOne(store, remote, { ...put, hash: '0'.repeat(64) }))
   await syncOne(store, remote, put)
   assert.equal((await plan())[0].state, 'same')
-  await assert.rejects(syncOne(store, remote, withdraw))
+  await syncOne(store, remote, withdraw)
+  assert.equal(store.get(photo.id).published, key)
+  assert.equal((await plan())[0].state, 'new')
+  await syncOne(store, remote, put)
+  assert.equal((await plan())[0].state, 'same')
   files[key] = '1'.repeat(64)
   assert.equal((await plan())[0].state, 'conflict')
   files[key] = hash
@@ -66,5 +74,5 @@ test('同步只发送已发布的 WebP，跳过一致项，拒绝过期请求和
   assert.equal((await plan())[0].state, 'remote')
   await syncOne(store, remote, withdraw)
   assert.deepEqual(await plan(), [])
-  assert.equal(sent, 2)
+  assert.equal(sent, 4)
 })
