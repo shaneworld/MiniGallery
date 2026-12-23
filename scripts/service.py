@@ -24,7 +24,9 @@ if action == 'install':
     os.umask(0o077)
     plist.parent.mkdir(exist_ok=True, parents=True)
     logs.mkdir(exist_ok=True, parents=True)
-    config = dict(Label=label, ProgramArguments=[node, str(root / 'server/index.ts')],
+    env = {key: os.environ[key] for key in ('PORT','MINIGALLERY_ROOT') if os.environ.get(key)}
+    env['PATH'] = str(Path(sys.executable).parent) + ':/usr/bin:/bin:/usr/sbin:/sbin'
+    config = dict(Label=label, EnvironmentVariables=env, ProgramArguments=[node, str(root / 'server/index.ts')],
                   WorkingDirectory=str(root), RunAtLoad=True, KeepAlive=True,
                   ThrottleInterval=15, StandardOutPath=str(logs/'server.log'),
                   StandardErrorPath=str(logs/'error.log'))

@@ -1178,3 +1178,23 @@ dialog:has(.connection) {
     margin-left: auto;
   }
 }
+.connection.publishing {
+  padding-top: 0;
+  border-top: 0;
+}
+dialog:has(.connection) .dialog-inner {
+  position: relative;
+}
+dialog:has(.connection) .close {
+  position: sticky;
+  float: right;
+  top: 0;
+  right: 0;
+}
+
+.connection .disconnect {
+  margin-left: auto;
+  color: var(--bad);
+  font-size: 13px;
+  font-weight: 400;
+}

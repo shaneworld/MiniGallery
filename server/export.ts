@@ -1,7 +1,6 @@
 import {
   copyFileSync,
   constants,
-  existsSync,
   mkdirSync,
   readFileSync,
   lstatSync,
@@ -10,6 +9,7 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { checkBlog } from './preferences.ts'
 import { digest, Invalid, type openStore } from './store.ts'
 
 export function exportBlog(
@@ -17,8 +17,7 @@ export function exportBlog(
   target: string,
   ids?: string[],
 ) {
-  if (!existsSync(join(target, 'hugo.toml')))
-    throw new Invalid('请指定含 hugo.toml 的本地博客目录')
+  checkBlog(target)
   if (
     ids !== undefined &&
     (!Array.isArray(ids) ||

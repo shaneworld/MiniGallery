@@ -22,7 +22,13 @@ export interface Album {
   id: string
   name: string
 }
+export interface Preferences {
+  blog: string
+  profile: Profile
+  prefix: 'gallery/' | '/gallery/'
+}
 export interface Library {
+  preferences?: Preferences
   remote?: string
   photos: Photo[]
   albums: Album[]

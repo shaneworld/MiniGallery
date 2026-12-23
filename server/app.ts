@@ -2,13 +2,14 @@ import {
   connection,
   sshRemote,
   saveConnection,
+  savedConnection,
   configuredRemote,
   planSync,
   syncOne,
   type Remote,
 } from './remote.ts'
-import type { Connection, SyncChange } from '../src/model.ts'
-import { homedir } from 'node:os'
+import type { Connection, Preferences, SyncChange } from '../src/model.ts'
+import { preferences } from './preferences.ts'
 import { exportBlog } from './export.ts'
 import Fastify, { type FastifyReply } from 'fastify'
 import multipart from '@fastify/multipart'
@@ -31,13 +32,18 @@ function imageType(res: FastifyReply, svg: boolean) {
 export function makeApp(
   root?: string,
   port = 8760,
-  blog = join(homedir(), 'Blog'),
+  blog?: string,
   remote: Remote | undefined = root || process.env.MINIGALLERY_ROOT
     ? undefined
     : configuredRemote(),
 ) {
   const store = openStore(root)
-  const library = () => ({ ...store.library(), remote: remote?.base })
+  const prefs = preferences(store, blog)
+  const library = () => ({
+    ...store.library(),
+    remote: remote?.base,
+    preferences: prefs.get(),
+  })
   const app = Fastify({ bodyLimit: 512 * 1024 })
   const hosts = new Set(['127.0.0.1:' + port, 'localhost:' + port])
   app.addHook('onClose', async () => store.db.close())
@@ -73,15 +79,35 @@ export function makeApp(
   app.register(multipart, { limits: { files: 1, fileSize: maxSize, parts: 2 } })
   const dist = resolve(import.meta.dirname, '../dist')
   if (existsSync(dist)) app.register(serve, { root: dist, cacheControl: false })
-  app.post<{ Body: { ids: string[] } }>('/api/export', async (req) =>
-    exportBlog(store, blog, req.body?.ids ?? []),
+  app.put<{ Body: Preferences }>('/api/preferences', async (req) => {
+    prefs.save(req.body)
+    return library()
+  })
+  app.post<{ Body: { ids: string[]; blog?: string } }>(
+    '/api/export',
+    async (req) => {
+      const target = prefs.get().blog
+      if (req.body?.blog !== undefined && req.body.blog !== target)
+        throw new Invalid('导出目录已更改，请刷新图库')
+      return exportBlog(store, target, req.body?.ids ?? [])
+    },
   )
   app.get('/api/library', async () => library())
   const configurable = !root && !process.env.MINIGALLERY_ROOT
   app.get('/api/connection', async () => ({
     configurable,
-    settings: remote?.connection,
+    enabled: !!remote,
+    settings:
+      remote?.connection ??
+      (configurable ? savedConnection()?.settings : undefined),
   }))
+  app.post('/api/connection/disable', async () => {
+    if (!configurable || !remote?.connection)
+      throw new Invalid('此图库没有启用服务器连接')
+    saveConnection(remote.connection, false)
+    remote = undefined
+    return { enabled: false }
+  })
   app.post<{ Body: { settings: Connection; save: boolean } }>(
     '/api/connection',
     async (req) => {
@@ -131,7 +157,7 @@ export function makeApp(
     '/api/actions',
     async (req) => {
       if (req.body.action === 'publish')
-        await store.publish(req.body.ids, req.body.value ?? 'hd')
+        await store.publish(req.body.ids, req.body.value ?? prefs.get().profile)
       else store.apply(req.body.ids, req.body.action, req.body.value)
       return library()
     },

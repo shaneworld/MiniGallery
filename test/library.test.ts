@@ -63,7 +63,7 @@ test('原图、方向、隐私、去重与回收站', async (t) => {
 })
 test('同源访问与本地发布、重启、导出、撤回', async (t) => {
   const root = fixture(t)
-  const blog = join(root, 'blog')
+  const blog = join(fixture(t), 'blog')
   mkdirSync(blog)
   writeFileSync(join(blog, 'hugo.toml'), '')
   const s = openStore(root)

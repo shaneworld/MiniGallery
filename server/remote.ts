@@ -62,27 +62,36 @@ export function connection(input: Partial<Connection>): Connection {
     throw new Invalid('请填写 HTTPS 图片前缀，不含参数、片段或凭据')
   return { host, port, base: new URL(base).href.replace(/\/+$/, '') + '/' }
 }
-export function saveConnection(settings: Connection) {
+export function saveConnection(settings: Connection, enabled = true) {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const tmp = config + '.' + randomUUID()
   try {
-    writeFileSync(tmp, JSON.stringify(settings, null, 2) + '\n', {
-      mode: 0o600,
-      flag: 'wx',
-    })
+    writeFileSync(
+      tmp,
+      JSON.stringify({ ...settings, enabled }, null, 2) + '\n',
+      {
+        mode: 0o600,
+        flag: 'wx',
+      },
+    )
     renameSync(tmp, config)
   } finally {
     rmSync(tmp, { force: true })
   }
 }
-export function configuredRemote(): Remote | undefined {
+export function savedConnection() {
   if (!existsSync(config)) return
   try {
-    return sshRemote(connection(JSON.parse(readFileSync(config, 'utf8'))))
+    const data = JSON.parse(readFileSync(config, 'utf8'))
+    return { settings: connection(data), enabled: data.enabled !== false }
   } catch {
     console.error('服务器配置无效，请在图库设置中重新填写')
     return
   }
+}
+export function configuredRemote(): Remote | undefined {
+  const saved = savedConnection()
+  return saved?.enabled ? sshRemote(saved.settings) : undefined
 }
 export function sshRemote(settings: Connection): Remote {
   const { host, port, base } = settings

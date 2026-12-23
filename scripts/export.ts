@@ -1,5 +1,5 @@
-import { join, resolve } from 'node:path'
-import { homedir } from 'node:os'
+import { resolve } from 'node:path'
+import { preferences } from '../server/preferences.ts'
 import { openStore } from '../server/store.ts'
 import { exportBlog } from '../server/export.ts'
 
@@ -8,7 +8,7 @@ const store = openStore()
 try {
   const { total, copied } = exportBlog(
     store,
-    resolve(process.argv[2] || join(homedir(), 'Blog')),
+    resolve(process.argv[2] || preferences(store).get().blog),
   )
   console.log(
     '已发布 ' +

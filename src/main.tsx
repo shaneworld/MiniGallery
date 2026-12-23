@@ -1,3 +1,4 @@
+import { PublishingForm } from './PublishingForm.tsx'
 import { ConnectionForm } from './ConnectionForm.tsx'
 import { api } from './api.ts'
 import { SyncPanel } from './SyncPanel.tsx'
@@ -164,7 +165,7 @@ function App() {
   const search = useRef<HTMLInputElement>(null)
   const toastTimer = useRef<number>(0)
   const uploading = useRef(false)
-  const { photos, albums } = library
+  const { photos, albums, preferences } = library
   const live = photos.filter((p) => !p.deleted)
   const currentAlbum = albums.find((a) => a.id === section)
   const label =
@@ -215,7 +216,9 @@ function App() {
       !confirm(
         '将 ' +
           toExport.length +
-          ' 张发布副本复制到 ~/Blog/static/gallery 吗？会更新可核对的旧画质副本。不会提交 Git 或上传到公网。',
+          ' 张发布副本复制到 ' +
+          preferences?.blog +
+          '/static/gallery 吗？会更新可核对的旧画质副本。不会提交 Git 或上传到公网。',
       )
     )
       return
@@ -223,7 +226,7 @@ function App() {
       const result = await api<{ copied: number; total: number }>(
         'export',
         'POST',
-        { ids: toExport.map((p) => p.id) },
+        { ids: toExport.map((p) => p.id), blog: preferences?.blog },
       )
       show(
         '已导出 ' +
@@ -645,7 +648,7 @@ function App() {
                 本地发布不会自动上传。
                 {library.remote
                   ? '公网同步与博客导出可独立使用。'
-                  : '导出后可在「别册」中引用。'}
+                  : '导出后可在 Hugo 文章中引用。'}
               </span>
               <div className="row export-buttons">
                 {' '}
@@ -777,7 +780,7 @@ function App() {
                     {p.published && (
                       <button
                         className="badge"
-                        onClick={() => copy(markdown(p))}
+                        onClick={() => copy(markdown(p, preferences?.prefix))}
                         title="复制 Markdown"
                       >
                         <Link2 />
@@ -858,7 +861,11 @@ function App() {
                       <>
                         <button
                           onClick={() =>
-                            copy(picked.map((p) => markdown(p)).join('\n'))
+                            copy(
+                              picked
+                                .map((p) => markdown(p, preferences?.prefix))
+                                .join('\n'),
+                            )
                           }
                         >
                           <Copy />
@@ -932,8 +939,16 @@ function App() {
                   </select>
                 </label>
                 <ConnectionForm refresh={refresh} setBusy={setBusy} />
+                {preferences && (
+                  <PublishingForm
+                    settings={preferences}
+                    onSaved={setLibrary}
+                    setBusy={setBusy}
+                  />
+                )}
                 <div>
                   数据目录<p className="path">{library.root}</p>
+                  <small>图库目录和监听端口需在启动服务时设置。</small>
                 </div>
                 <div className="row">
                   <span>本机图库 · {photos.length} 张</span>
@@ -1018,6 +1033,7 @@ function App() {
               <p>{hints[modal.action]}</p>
               {modal.action === 'publish' && (
                 <ProfileChooser
+                  initial={preferences?.profile}
                   photos={modal.ids.map((id) =>
                     photos.find((p) => p.id === id)!,
                   )}
@@ -1055,6 +1071,7 @@ function App() {
           {detail && (
             <Inspector
               photo={detail}
+              preferences={preferences}
               albums={albums}
               key={detail.id}
               favorite={favorite}
@@ -1081,8 +1098,14 @@ function App() {
   )
 }
 
-function ProfileChooser({ photos }: { photos: Photo[] }) {
-  const [choice, setChoice] = useState<Profile>('hd')
+function ProfileChooser({
+  photos,
+  initial,
+}: {
+  photos: Photo[]
+  initial?: Profile
+}) {
+  const [choice, setChoice] = useState<Profile>(initial ?? 'hd')
   if (photos.every((p) => p.format === 'svg'))
     return (
       <p>
@@ -1129,6 +1152,7 @@ function ProfileChooser({ photos }: { photos: Photo[] }) {
   )
 }
 interface Props {
+  preferences: Library['preferences']
   photo: Photo
   albums: Album[]
   multiple: boolean
@@ -1140,6 +1164,7 @@ interface Props {
 }
 function Inspector({
   photo: p,
+  preferences,
   albums,
   move,
   multiple,
@@ -1307,7 +1332,10 @@ function Inspector({
                       </button>
                     )}
                   </div>
-                  <button className="primary" onClick={() => copy(markdown(p))}>
+                  <button
+                    className="primary"
+                    onClick={() => copy(markdown(p, preferences?.prefix))}
+                  >
                     <Copy />
                     复制 Markdown
                   </button>

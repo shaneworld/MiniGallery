@@ -31,3 +31,15 @@ remote.json
 known_hosts
 upload
 upload.pub
+
+# Local tools, release archives and keys
+.idea/
+.vscode/
+.npmrc
+.ssh/
+id_ed25519*
+id_rsa*
+*.zip
+*.tar.gz
+*.bundle
+remote.json.*

@@ -10,6 +10,7 @@ export function ConnectionForm({
   refresh: () => Promise<void>
   setBusy: (busy: boolean) => void
 }) {
+  const [enabled, setEnabled] = useState(false)
   const [host, setHost] = useState('')
   const [port, setPort] = useState('22')
   const [base, setBase] = useState('')
@@ -25,13 +26,34 @@ export function ConnectionForm({
     setBase(c.base)
   }
   useEffect(() => {
-    api<{ configurable: boolean; settings?: Connection }>('connection')
+    api<{ enabled: boolean; configurable: boolean; settings?: Connection }>(
+      'connection',
+    )
       .then((data) => {
+        setEnabled(data.enabled)
         if (data.settings) fill(data.settings)
         setState(data.configurable ? 'ready' : 'disabled')
       })
       .catch(() => setState('error'))
   }, [])
+  async function disable() {
+    if (!confirm('停用公网同步？已公开的图片和本机连接配置都会保留。')) return
+    setBusy(true)
+    setPending('正在停用…')
+    setError('')
+    setMessage('')
+    try {
+      await api('connection/disable', 'POST')
+      setEnabled(false)
+      await refresh()
+      setMessage('已停用。保存配置可重新启用。')
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setPending('')
+      setBusy(false)
+    }
+  }
   async function run(save: boolean) {
     setPending(save ? '正在验证并保存…' : '正在测试 SSH…')
     setBusy(true)
@@ -44,6 +66,7 @@ export function ConnectionForm({
         { settings: { host, port: Number(port), base: base.trim() }, save },
       )
       if (save) {
+        setEnabled(true)
         fill(result.settings)
         await refresh()
       }
@@ -75,6 +98,16 @@ export function ConnectionForm({
       <h3>
         <Server />
         服务器连接
+        {enabled && (
+          <button
+            className="disconnect"
+            type="button"
+            onClick={disable}
+            disabled={!!pending}
+          >
+            停用同步
+          </button>
+        )}
       </h3>
       {state === 'ready' ? (
         <>

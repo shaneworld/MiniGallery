@@ -1,8 +1,37 @@
 # MiniGallery
 
-在 Mac mini 上整理照片，选出博客配图，导出给 Hugo「别册」。打开 [本机图库](http://127.0.0.1:8760/) 即可使用。
+MiniGallery 是一款单用户本地图库，可整理照片、生成博客配图、导出到 Hugo，也可以手动同步到自己的 Linux 图片服务器。照片、索引和配置保存在运行服务的电脑上。只使用本地功能时无需云账号、域名或 Hugo。
 
-![MiniGallery 本机界面](docs/preview.png)
+![MiniGallery 空图库演示](docs/preview.png)
+
+## 快速启动
+
+面向 macOS 和 Linux。请准备 Node.js 24.12 或更高的 24.x 版本、npm 和 Python 3。HEIC 转换与登录启动脚本仅适用于 macOS。Windows 原生环境尚未验证。
+
+下载源码并解压，或克隆仓库。在包含 package.json 的目录运行以下命令。首次安装依赖需要联网。
+
+```sh
+npm ci
+npm run build
+npm start
+```
+
+打开 [本机图库](http://127.0.0.1:8760/)，导入一张图片即可使用。按 Ctrl+C 停止。下次运行只需执行 `npm start`。修改前端源码后请重新构建。
+
+首次启动默认创建 `~/Gallery`，请确保该路径未被其他数据占用。它必须是新目录、空目录或已有的 MiniGallery 图库。不要将数据目录设为代码仓库、家庭目录或公开站点目录。程序只监听 127.0.0.1，没有登录验证，同一电脑上的其他用户和进程可能访问图片和设置。请勿直接将管理端口对外开放。
+
+## 配置入口
+
+| 设置 | 配置位置 | 生效方式 |
+| --- | --- | --- |
+| 外观、网格或列表 | 图库设置或顶部工具栏 | 当前浏览器 |
+| 默认画质、Hugo 项目目录、Markdown 路径 | 图库设置 → 发布设置 | 保存到当前图库，后续发布或复制时使用 |
+| SSH 主机、端口、HTTPS 图片前缀 | 图库设置 → 服务器连接 | 可测试、保存和停用，设置保存在仓库外 |
+| 服务端口、数据目录 | 启动前设置 PORT、MINIGALLERY_ROOT | 默认 8760 和 ~/Gallery，修改后重新启动 |
+| SSH 密钥、主机信任、接收端、HTTPS 和域名 | [服务器部署说明](docs/ecs.md) | 由电脑及服务器管理员配置 |
+| 登录启动、数据库快照 | 下方运行和维护命令 | macOS 用户服务及命令行工具 |
+
+切换数据目录只会打开指定图库，不自动迁移旧数据。自定义 MINIGALLERY_ROOT 的实例默认关闭 SSH 同步，适合独立测试。自定义端口时，请把本机访问地址中的 8760 替换成实际端口。
 
 ## 两种发布方式
 
@@ -43,14 +72,14 @@ SVG 处理采用允许列表。含脚本、事件、外部资源、嵌入图片�
 1. 点击 **导入图片**，或把文件拖入页面。也可以按 ⌘ V 粘贴截图。导入会复制原文件，按文件内容去重。已在回收站的图片需要先恢复。
 2. 打开图片详情，填写名称和标签，选择相册并保存。图片名称会用作 Markdown 替代文字。可按 ⌘ K 搜索。删除相册会保留图片。
 3. 点击 **发布到本地**。也可以在列表里点击 **选择** 批量发布。发布会在 `~/Gallery/published` 生成 WebP 或 SVG 副本，保留原图，移除 EXIF 等元数据。发布前请自行检查画面中的隐私信息。
-4. 进入 **已发布**，点击 **导出到博客** 并确认。选中图片时只导出所选项，否则导出当前筛选结果。按钮上的数字表示本次范围。目标是 `~/Blog/static/gallery/`。相同文件会跳过，已知旧版本会更新，其他同名冲突会停止导出。不会自动添加到 Git 或上传文件。
-5. 点击图片的 **已发布** 标记或详情里的 **复制 Markdown**，粘贴进文章。使用「别册」主题时，保持复制出的相对路径。下例为格式示意。
+4. 进入 **已发布**，点击 **导出到博客** 并确认。选中图片时只导出所选项，否则导出当前筛选结果。按钮上的数字表示本次范围。默认目标是 `~/Blog/static/gallery/`，可以在发布设置中更改项目根目录。相同文件会跳过，已知旧版本会更新，其他同名冲突会停止导出。不会自动添加到 Git 或上传文件。
+5. 点击图片的 **已发布** 标记或详情里的 **复制 Markdown**，粘贴进文章。新图库默认使用站点根路径。此前已有图片的图库保留相对路径。如站点位于子目录，可选相对路径并让 Hugo 主题解析链接，或使用公网绝对链接。下例为格式示意。
 
 ```markdown
-![黄昏的海岸](gallery/2026/12/01234567-89ab-4cde-8123-456789abcdef.webp)
+![黄昏的海岸](/gallery/2026/12/01234567-89ab-4cde-8123-456789abcdef.webp)
 ```
 
-在 `~/Blog` 运行 `hugo server -D` 预览。准备上线时，将文章和对应的 `static/gallery` 图片一起纳入博客仓库，按现有博客发布流程操作。**复制本机链接** 仅用于这台 Mac 的浏览器预览。
+在 Hugo 项目根目录运行 `hugo server -D` 预览。准备上线时，将文章和对应的 `static/gallery` 图片一起纳入博客仓库，按现有博客发布流程操作。**复制本机链接** 仅用于运行图库的本机浏览器预览。
 
 **撤回本地** 会移除本机发布副本，使本机预览链接失效。已导出的博客文件继续保留。要从博客移除图片，请同时处理文章引用、导出的文件和已上线的副本。已发布的图片须先撤回才能移入回收站。回收站不会自动清空，永久删除无法在应用内恢复。
 
@@ -59,10 +88,11 @@ SVG 处理采用允许列表。含脚本、事件、外部资源、嵌入图片�
 项目使用 Node.js 24.12+、TypeScript、React、Fastify、SQLite 和 Sharp。首次安装需要 npm。登录服务管理脚本和 SVG 处理需要 Python 3，并请保留 deploy/receiver.py。
 
 ```sh
-cd ~/Code/MiniGallery
-npm ci
-npm run build
+# 以下两条命令用于运行测试
 npm test
+python3 -m unittest discover -s test
+
+# 可选，仅 macOS，在停止前台进程后安装登录启动服务
 python3 scripts/service.py install
 ```
 
@@ -77,7 +107,7 @@ python3 scripts/service.py install
 | 停用并取消登录启动，保留图库 | `python3 scripts/service.py uninstall` |
 | 备份数据库 | `npm run backup` |
 | 导出全部已发布图片 | `npm run export:blog` |
-| 导出到其他含 hugo.toml 的项目 | `npm run export:blog -- /path/to/blog` |
+| 导出到其他 Hugo 项目 | `npm run export:blog -- /path/to/blog` |
 
 用户服务配置位于 `~/Library/LaunchAgents/local.minigallery.plist`，日志位于 `~/Library/Logs/MiniGallery/`。移动项目或更换 Node 位置前先卸载服务，再从新位置安装。也可在服务停止时运行 `npm start` 前台启动。临时测试可使用独立空目录和其他端口。
 
@@ -85,7 +115,7 @@ python3 scripts/service.py install
 MINIGALLERY_ROOT="$(mktemp -d)" PORT=18760 npm start
 ```
 
-管理端只监听 IPv4 回环地址，没有用户登录验证。本机其他用户和程序也可能访问图库，请勿将管理端口反向代理到局域网或公网。测试库也使用同一默认博客导出位置，请避免在测试中向真实博客导出。
+管理端只监听 IPv4 回环地址，没有用户登录验证。本机其他用户和程序也可能访问图库，请勿将管理端口反向代理到局域网或公网。Hugo 项目根目录应包含名为 hugo 或 config 的 TOML、YAML、YML 或 JSON 文件。另设数据目录时，导出与备份命令也要指定相同的 MINIGALLERY_ROOT。
 
 ## 数据和备份
 
@@ -95,7 +125,7 @@ MINIGALLERY_ROOT="$(mktemp -d)" PORT=18760 npm start
 | --- | --- |
 | originals | 导入的原始文件 |
 | database | 图片名称、标签、相册、收藏和发布状态等 SQLite 数据 |
-| thumbnails / derivatives | 长边至多 480 px 的缩略图和WebP 或 SVG 发布副本 |
+| thumbnails / derivatives | 长边至多 480 px 的缩略图和 WebP 或 SVG 发布副本 |
 | published | 按导入年月和图片 ID 保存的已发布副本 |
 | backups | 手动生成的数据库快照 |
 | temp | HEIC 转换临时文件 |
@@ -115,4 +145,8 @@ MINIGALLERY_ROOT="$(mktemp -d)" PORT=18760 npm start
 
 ## 项目维护
 
-参阅[维护指南](CONTRIBUTING.md)和[更新日志](CHANGELOG.md)。仓库包含源码、依赖锁文件、测试和空图库预览图。GitHub Actions 在推送至 main 或创建拉取请求时执行构建与测试，不会执行部署。
+参阅[维护指南](CONTRIBUTING.md)和[更新日志](CHANGELOG.md)。仓库包含源码、依赖锁文件、测试和空图库预览图。GitHub Actions 在推送至 main 或创建拉取请求时在 Linux 和 macOS 上执行构建与测试，不会执行部署。
+
+## 许可证
+
+[MIT](LICENSE)

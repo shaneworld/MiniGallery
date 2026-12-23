@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { basename, extname, join, resolve, dirname } from 'node:path'
 import {
   mkdirSync,
+  readdirSync,
   chmodSync,
   existsSync,
   writeFileSync,
@@ -100,6 +101,15 @@ async function encode(
 export function openStore(root = defaultRoot) {
   if (root === homedir() || root === '/')
     throw new Error('请选择独立的数据目录')
+  if (
+    existsSync(root) &&
+    (!lstatSync(root).isDirectory() ||
+      (!existsSync(join(root, 'database/gallery.sqlite')) &&
+        readdirSync(root).some((f) => f !== '.DS_Store')))
+  )
+    throw new Error(
+      '数据目录须为空目录或已有的 MiniGallery 图库，请指定 MINIGALLERY_ROOT',
+    )
   for (const dir of [
     'database',
     'originals',
