@@ -8,6 +8,9 @@ export interface Photo {
   height: number
   format: string
   bytes: number
+  profile: Profile | 'legacy'
+  webWidth: number | null
+  webHeight: number | null
   webBytes: number
   thumbBytes: number
   created: number
@@ -47,9 +50,39 @@ export interface SyncItem {
   key: string
   title: string
   hash: string
-  state: 'new' | 'same' | 'conflict' | 'remote'
+  previous?: string
+  state: 'update' | 'new' | 'same' | 'conflict' | 'remote'
   bytes?: number
   id?: string
 }
 export type SyncPlan = { base: string; items: SyncItem[] }
-export type SyncChange = { op: 'put' | 'withdraw'; key: string; hash: string }
+export type SyncChange = {
+  op: 'put' | 'withdraw' | 'replace'
+  previous?: string
+  key: string
+  hash: string
+}
+
+export const profiles = {
+  standard: {
+    name: '标准',
+    edge: 2560,
+    note: '长边至多 2560 px，质量 90，适合日常照片。',
+  },
+  hd: {
+    name: '高清',
+    edge: 3840,
+    note: '长边至多 3840 px，PNG 使用无损编码，其他图片质量 95。',
+  },
+  lossless: {
+    name: '无损',
+    edge: 0,
+    note: '保留全部尺寸，WebP 无损编码，推荐文字截图。',
+  },
+  original: {
+    name: '原尺寸',
+    edge: 0,
+    note: '保留全部尺寸，以质量 95 编码，适合大幅照片。',
+  },
+} as const
+export type Profile = keyof typeof profiles

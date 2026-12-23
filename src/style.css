@@ -1053,3 +1053,45 @@ dialog:has(.sync-panel) {
     gap: 6px;
   }
 }
+.profile-picker {
+  display: grid;
+  gap: 10px;
+  font-size: 13px;
+}
+.profile-options {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border-radius: 10px;
+  background: var(--soft);
+  padding: 4px;
+}
+.profile-options label {
+  position: relative;
+  cursor: pointer;
+}
+.profile-options span {
+  padding: 8px 0;
+  text-align: center;
+  border-radius: 7px;
+}
+.profile-options input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  width: 100%;
+  cursor: pointer;
+}
+.profile-options input:checked + span {
+  color: var(--green);
+  background: var(--bg);
+  font-weight: 600;
+  box-shadow: 0 1px 4px #0001;
+}
+.profile-options input:focus-visible + span {
+  outline: 2px solid var(--green);
+}
+.profile-picker strong {
+  font-weight: 500;
+  color: var(--green);
+}

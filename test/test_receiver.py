@@ -16,8 +16,8 @@ class ReceiverTests(unittest.TestCase):
             key = '2026/12/01010101-abcd-abcd-abcd-0123456789ab.webp'
             data = b'RIFF\x08\0\0\0WEBPtest'
 
-            def request(op, path=key, sha=digest(data), payload=b''):
-                header = json.dumps(dict(op=op, key=path, hash=sha)).encode()
+            def request(op, path=key, sha=digest(data), payload=b'', previous=None):
+                header = json.dumps(dict(op=op, key=path, hash=sha, previous=previous)).encode()
                 return receive(root, BytesIO(header + b'\n' + payload))
 
             self.assertEqual(request('list'), {})
@@ -38,3 +38,10 @@ class ReceiverTests(unittest.TestCase):
             self.assertEqual((root / 'withdrawn/gallery' / key).read_bytes(), data)
             request('put', payload=data)
             self.assertEqual(request('list'), {key: digest(data)})
+
+            upgraded = data[:-4] + b'HDxx'
+            with self.assertRaises(ValueError):
+                request('replace', sha=digest(upgraded), payload=upgraded, previous='wrong')
+            self.assertEqual(request('list'), {key: digest(data)})
+            request('replace', sha=digest(upgraded), payload=upgraded, previous=digest(data))
+            self.assertEqual(request('list'), {key: digest(upgraded)})

@@ -149,7 +149,10 @@ export async function planSync(
           ? 'new'
           : previous === hash
             ? 'same'
-            : 'conflict',
+            : store.knownVersion(p.id, previous)
+              ? 'update'
+              : 'conflict',
+      previous,
     })
   }
   for (const [key, hash] of files)
@@ -173,11 +176,22 @@ export async function syncOne(
   const row = store.db
     .prepare('SELECT id FROM photos WHERE published=? AND deleted IS NULL')
     .get(key)
-  if (op === 'put' && row) {
+  if ((op === 'put' || op === 'replace') && row) {
     const current = local(store, store.get(String(row.id)))
     if (current.hash !== hash || current.data.length > 16 * 1024 * 1024)
       throw new Invalid('图片有变化或超过 16 MiB，请刷新')
-    await remote.send({ op, key, hash }, current.data)
+    if (op === 'replace') {
+      const previous = change.previous
+      if (
+        !previous ||
+        typeof previous !== 'string' ||
+        !validHash.test(previous) ||
+        previous === hash ||
+        !store.knownVersion(String(row.id), previous)
+      )
+        throw new Invalid('无法确认旧版本，请刷新')
+      await remote.send({ op, key, hash, previous }, current.data)
+    } else await remote.send({ op, key, hash }, current.data)
   } else if (op === 'withdraw' && !row) {
     await remote.send({ op, key, hash })
   } else throw new Invalid('发布状态已变化，请刷新')

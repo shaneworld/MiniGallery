@@ -12,6 +12,7 @@ import { markdown, type SyncItem, type SyncPlan } from './model.ts'
 
 const labels = {
   new: '待上传',
+  update: '待更新 · 保留链接',
   same: '已同步',
   conflict: '副本异常或内容冲突',
   remote: '仅公网保留',
@@ -51,7 +52,7 @@ export function SyncPanel({ ids, copy, setBusy }: Props) {
     plan?.items.filter(
       (i) => i.state === 'remote' || (i.id && scope.has(i.id)),
     ) ?? []
-  const pending = items.filter((i) => i.state === 'new')
+  const pending = items.filter((i) => i.state === 'new' || i.state === 'update')
   const chosen = pending.filter((i) => selected.includes(i.key))
   async function execute(batch: SyncItem[], op: 'put' | 'withdraw') {
     setBusy(true)
@@ -59,13 +60,18 @@ export function SyncPanel({ ids, copy, setBusy }: Props) {
     setError('')
     let done = 0
     try {
-      for (const { key, hash } of batch) {
+      for (const { key, hash, previous, state } of batch) {
         setProgress(
           op === 'put'
             ? '正在上传 ' + (done + 1) + ' / ' + batch.length
             : '正在撤回…',
         )
-        await api('sync', 'POST', { op, key, hash })
+        await api('sync', 'POST', {
+          op: state === 'update' ? 'replace' : op,
+          key,
+          hash,
+          previous,
+        })
         done++
       }
       await refresh()
@@ -138,7 +144,7 @@ export function SyncPanel({ ids, copy, setBusy }: Props) {
                 const url = plan.base + i.key
                 return (
                   <div className="row sync-item" key={i.key}>
-                    {i.state === 'new' && (
+                    {(i.state === 'new' || i.state === 'update') && (
                       <input
                         type="checkbox"
                         aria-label={'上传 ' + i.title}
@@ -229,7 +235,12 @@ export function SyncPanel({ ids, copy, setBusy }: Props) {
             ) : (
               !!pending.length && (
                 <>
-                  <p>上传后，任何知道链接的人都能访问所选 WebP 副本。</p>
+                  <p>
+                    {chosen.some((i) => i.state === 'update')
+                      ? '待更新图片会替换原链接的旧版本。'
+                      : ''}
+                    上传后，任何知道链接的人都能访问所选 WebP 副本。
+                  </p>
                   <button
                     className="primary"
                     disabled={!chosen.length}

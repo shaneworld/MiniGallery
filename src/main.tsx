@@ -42,6 +42,8 @@ import {
   Maximize2,
 } from 'lucide-react'
 import {
+  profiles,
+  type Profile,
   markdown,
   type Photo,
   type Album,
@@ -212,7 +214,7 @@ function App() {
       !confirm(
         '将 ' +
           toExport.length +
-          ' 张发布副本复制到 ~/Blog/static/gallery 吗？不会提交 Git 或上传到公网。',
+          ' 张发布副本复制到 ~/Blog/static/gallery 吗？会更新可核对的旧画质副本。不会提交 Git 或上传到公网。',
       )
     )
       return
@@ -858,6 +860,9 @@ function App() {
                           <Copy />
                           Markdown
                         </button>
+                        <button onClick={() => ask('publish', selected)}>
+                          调整画质
+                        </button>
                         <button onClick={() => ask('withdraw', selected)}>
                           撤回
                         </button>
@@ -924,9 +929,9 @@ function App() {
                   数据目录<p className="path">{library.root}</p>
                 </div>
                 <p>
-                  所有图片默认私有。发布后仅生成本地 WebP 副本，长边不超过 1600
-                  px。使用项目中的 npm run export:blog
-                  可将发布副本复制到本地博客。
+                  所有图片默认私有。默认高清保留至多 3840 px，PNG
+                  使用无损编码。可在发布时选择画质。使用项目中的 npm run
+                  export:blog 可将发布副本复制到本地博客。
                 </p>
                 <div className="row">
                   <span>本机图库 · {photos.length} 张</span>
@@ -999,7 +1004,9 @@ function App() {
                 void confirmAction(
                   modal.action,
                   modal.ids,
-                  new FormData(e.currentTarget).get('album'),
+                  new FormData(e.currentTarget).get(
+                    modal.action === 'publish' ? 'profile' : 'album',
+                  ),
                 )
               }}
             >
@@ -1007,6 +1014,13 @@ function App() {
                 {actionText[modal.action]} · {modal.ids.length} 张
               </h2>
               <p>{hints[modal.action]}</p>
+              {modal.action === 'publish' && (
+                <ProfileChooser
+                  photos={modal.ids.map((id) =>
+                    photos.find((p) => p.id === id)!,
+                  )}
+                />
+              )}
               {modal.action === 'album' && (
                 <select name="album">
                   <option value="">未分组</option>
@@ -1031,7 +1045,7 @@ function App() {
                   }
                   disabled={busy}
                 >
-                  {actionText[modal.action]}
+                  {busy ? '处理中…' : actionText[modal.action]}
                 </button>
               </div>
             </form>
@@ -1065,6 +1079,42 @@ function App() {
   )
 }
 
+function ProfileChooser({ photos }: { photos: Photo[] }) {
+  const [choice, setChoice] = useState<Profile>('hd')
+  const { edge, note } = profiles[choice]
+  const p = photos[0]
+  const factor = edge ? Math.min(1, edge / Math.max(p.width, p.height)) : 1
+  return (
+    <div className="profile-picker">
+      <div className="profile-options">
+        {(Object.keys(profiles) as Profile[]).map((key) => (
+          <label key={key}>
+            <input
+              type="radio"
+              name="profile"
+              value={key}
+              checked={choice === key}
+              onChange={() => setChoice(key)}
+            />
+            <span>{profiles[key].name}</span>
+          </label>
+        ))}
+      </div>
+      <p>{note}</p>
+      {photos.length === 1 && (
+        <strong>
+          预计尺寸　{Math.round(p.width * factor)} ×{' '}
+          {Math.round(p.height * factor)} px
+        </strong>
+      )}
+      {photos.some((p) => p.published) && (
+        <p>
+          从原图重新生成，保留原链接。要更新公网图片，请在「公网同步」勾选待更新项。
+        </p>
+      )}
+    </div>
+  )
+}
 interface Props {
   photo: Photo
   albums: Album[]
@@ -1223,6 +1273,21 @@ function Inspector({
                     已发布到本机
                     <button onClick={() => ask('withdraw', [p.id])}>
                       撤回
+                    </button>
+                  </div>
+                  <div className="row">
+                    <small>
+                      {p.profile === 'legacy'
+                        ? '旧版'
+                        : profiles[p.profile].name}{' '}
+                      ·{' '}
+                      {p.webWidth
+                        ? p.webWidth + ' × ' + p.webHeight
+                        : '长边 ≤ 1600'}{' '}
+                      · {size(p.webBytes)}
+                    </small>
+                    <button onClick={() => ask('publish', [p.id])}>
+                      调整画质
                     </button>
                   </div>
                   <button className="primary" onClick={() => copy(markdown(p))}>

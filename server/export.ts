@@ -5,9 +5,12 @@ import {
   mkdirSync,
   readFileSync,
   lstatSync,
+  renameSync,
+  rmSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { Invalid, type openStore } from './store.ts'
+import { randomUUID } from 'node:crypto'
+import { digest, Invalid, type openStore } from './store.ts'
 
 export function exportBlog(
   store: ReturnType<typeof openStore>,
@@ -41,19 +44,34 @@ export function exportBlog(
     }
     const destination = join(target, 'static/gallery', key)
     const existing = lstatSync(destination, { throwIfNoEntry: false })
-    if (
-      existing &&
-      (!existing.isFile() ||
-        !readFileSync(source).equals(readFileSync(destination)))
-    )
+    if (existing && !existing.isFile())
+      throw new Invalid('导出目标不是普通文件')
+    const previous = existing ? digest(readFileSync(destination)) : null
+    const current = digest(readFileSync(source))
+    if (current !== digest(readFileSync(store.paths(p).web)))
+      throw new Invalid('本地发布副本异常')
+    if (previous && previous !== current && !store.knownVersion(p.id, previous))
       throw new Invalid('存在不同的同名文件，已停止导出')
-    return { source, destination, existing }
+    return { source, destination, previous, current }
   })
   let copied = 0
-  for (const { source, destination, existing } of files) {
-    if (existing) continue
+  for (const { source, destination, previous, current } of files) {
+    if (previous === current) continue
     mkdirSync(dirname(destination), { recursive: true })
-    copyFileSync(source, destination, constants.COPYFILE_EXCL)
+    if (previous) {
+      const temp = destination + '.tmp-' + randomUUID()
+      try {
+        copyFileSync(source, temp, constants.COPYFILE_EXCL)
+        if (
+          !lstatSync(destination).isFile() ||
+          digest(readFileSync(destination)) !== previous
+        )
+          throw new Invalid('导出目标发生变化')
+        renameSync(temp, destination)
+      } finally {
+        rmSync(temp, { force: true })
+      }
+    } else copyFileSync(source, destination, constants.COPYFILE_EXCL)
     copied++
   }
   return { copied, total: photos.length }

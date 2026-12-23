@@ -40,7 +40,7 @@ test('同步只发送已发布的 WebP，跳过一致项，拒绝过期请求和
   }
   const plan = async () => (await planSync(store, remote)).items
   assert.deepEqual(await plan(), [])
-  store.apply([photo.id], 'publish')
+  await store.publish([photo.id])
   const [item] = await plan()
   assert.equal(item.state, 'new')
   const { hash, key } = item

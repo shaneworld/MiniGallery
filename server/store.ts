@@ -10,12 +10,16 @@ import {
   rmSync,
   statfsSync,
   copyFileSync,
+  mkdtempSync,
+  linkSync,
+  lstatSync,
   renameSync,
   readFileSync,
 } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import sharp from 'sharp'
+import { profiles, type Profile } from '../src/model.ts'
 import type { Photo, Library, Album, Action } from '../src/model.ts'
 
 export const defaultRoot = resolve(
@@ -30,7 +34,7 @@ const formats = new Map([
   ['heif', 'avif'],
 ])
 const columns =
-  'id,name,title,tags,album,width,height,format,bytes,webBytes,thumbBytes,created,favorite,published,deleted'
+  'id,name,title,tags,album,width,height,format,bytes,profile,webWidth,webHeight,webBytes,thumbBytes,created,favorite,published,deleted'
 export class Invalid extends Error {}
 function text(value: unknown, limit: number) {
   if (typeof value !== 'string' || value.length > limit)
@@ -40,15 +44,26 @@ function text(value: unknown, limit: number) {
 function clean(files: string[]) {
   for (const f of files) rmSync(f, { force: true })
 }
-function atomicCopy(from: string, to: string) {
-  mkdirSync(dirname(to), { recursive: true })
-  const tmp = to + '.tmp-' + randomUUID()
-  try {
-    copyFileSync(from, tmp)
-    renameSync(tmp, to)
-  } finally {
-    rmSync(tmp, { force: true })
-  }
+export function digest(data: Buffer) {
+  return createHash('sha256').update(data).digest('hex')
+}
+async function encode(
+  image: ReturnType<typeof sharp>,
+  format: string,
+  profile: Profile,
+) {
+  const edge = profiles[profile].edge
+  const render = image.clone().autoOrient()
+  if (edge)
+    render.resize(edge, edge, { fit: 'inside', withoutEnlargement: true })
+  const lossless =
+    profile === 'lossless' || (profile === 'hd' && format === 'png')
+  return render
+    .webp({ lossless, quality: profile === 'standard' ? 90 : 95, effort: 4 })
+    .toBuffer({ resolveWithObject: true })
+    .catch(() => {
+      throw new Invalid('无法生成 WebP，请检查原图或选择较小的尺寸')
+    })
 }
 export function openStore(root = defaultRoot) {
   if (root === homedir() || root === '/')
@@ -79,6 +94,23 @@ export function openStore(root = defaultRoot) {
     );
     CREATE INDEX IF NOT EXISTS timeline ON photos(created DESC);
   `)
+  db.exec(`CREATE TABLE IF NOT EXISTS versions(
+    id TEXT REFERENCES photos(id) ON DELETE CASCADE,
+    hash TEXT NOT NULL, PRIMARY KEY(id,hash)
+  )`)
+  const fields = db.prepare('PRAGMA table_info(photos)').all()
+  if (!fields.some((c) => c.name === 'profile')) {
+    db.exec(`BEGIN IMMEDIATE;
+      ALTER TABLE photos ADD COLUMN profile TEXT NOT NULL DEFAULT 'legacy';
+      ALTER TABLE photos ADD COLUMN webWidth INTEGER;
+      ALTER TABLE photos ADD COLUMN webHeight INTEGER;
+      COMMIT;`)
+  }
+  function knownVersion(id: string, hash: string) {
+    return !!db
+      .prepare('SELECT 1 FROM versions WHERE id=? AND hash=?')
+      .get(id, hash)
+  }
   function get(id: string): Photo {
     const photo = db
       .prepare('SELECT ' + columns + ' FROM photos WHERE id=?')
@@ -158,24 +190,7 @@ export function openStore(root = defaultRoot) {
       ? { photo: get(String(existing.id)), duplicate: true }
       : undefined
   }
-  async function ingest(
-    raw: Buffer,
-    filename: string,
-    target: string | null = null,
-  ) {
-    if (raw.length > maxSize || !raw.length)
-      throw new Invalid('仅支持 40 MB 以内的图片')
-    const hash = createHash('sha256').update(raw).digest('hex')
-    const found = duplicate(hash)
-    if (found) return found
-    const id = randomUUID()
-    const name =
-      basename(filename)
-        .replace(/[\u0000-\u001f]/g, '')
-        .slice(0, 200) || 'image'
-    const title =
-      name.slice(0, name.length - extname(name).length).slice(0, 160) ||
-      '未命名'
+  async function decode(raw: Buffer) {
     const heic = /^ftyp(heic|heix|hevc|hevx|mif1)/.test(
       raw.toString('ascii', 4, 12),
     )
@@ -183,21 +198,12 @@ export function openStore(root = defaultRoot) {
     if (heic) {
       if (process.platform !== 'darwin')
         throw new Invalid('HEIC 转换需要 macOS')
-      const tmp = join(root, 'temp', id)
+      const tmp = join(root, 'temp', randomUUID())
       try {
         writeFileSync(tmp + '.heic', raw)
         await promisify(execFile)(
           '/usr/bin/sips',
-          [
-            '-s',
-            'format',
-            'png',
-            '-Z',
-            '8192',
-            tmp + '.heic',
-            '--out',
-            tmp + '.png',
-          ],
+          ['-s', 'format', 'png', tmp + '.heic', '--out', tmp + '.png'],
           { timeout: 30000 },
         )
         input = readFileSync(tmp + '.png')
@@ -225,17 +231,36 @@ export function openStore(root = defaultRoot) {
     const format = heic ? 'heic' : formats.get(meta.format)
     if (!format || (meta.pages || 1) > 1)
       throw new Invalid('不支持该格式或动图')
+    return { image, format, meta }
+  }
+  async function ingest(
+    raw: Buffer,
+    filename: string,
+    target: string | null = null,
+  ) {
+    if (raw.length > maxSize || !raw.length)
+      throw new Invalid('仅支持 40 MB 以内的图片')
+    const hash = createHash('sha256').update(raw).digest('hex')
+    const found = duplicate(hash)
+    if (found) return found
+    const id = randomUUID()
+    const name =
+      basename(filename)
+        .replace(/[\u0000-\u001f]/g, '')
+        .slice(0, 200) || 'image'
+    const title =
+      name.slice(0, name.length - extname(name).length).slice(0, 160) ||
+      '未命名'
+    const { image, format, meta } = await decode(raw)
     const size = meta.autoOrient
-    const render = (edge: number, quality: number) =>
+    const [web, thumb] = await Promise.all([
+      encode(image, format, 'hd'),
       image
         .clone()
         .autoOrient()
-        .resize(edge, edge, { fit: 'inside', withoutEnlargement: true })
-        .webp({ quality, effort: 4 })
-        .toBuffer()
-    const [web, thumb] = await Promise.all([
-      render(1600, format === 'png' ? 94 : 82),
-      render(480, 78),
+        .resize(480, 480, { fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 78 })
+        .toBuffer(),
     ]).catch(() => {
       throw new Invalid('转换失败，请检查图片是否损坏')
     })
@@ -244,10 +269,10 @@ export function openStore(root = defaultRoot) {
     const files = paths({ id, format })
     try {
       writeFileSync(files.original, raw)
-      writeFileSync(files.web, web)
+      writeFileSync(files.web, web.data)
       writeFileSync(files.thumb, thumb)
       db.prepare(
-        'INSERT INTO photos(id,hash,name,title,album,width,height,format,bytes,webBytes,thumbBytes,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO photos(id,hash,name,title,album,width,height,format,bytes,webBytes,thumbBytes,created,profile,webWidth,webHeight) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       ).run(
         id,
         hash,
@@ -258,9 +283,12 @@ export function openStore(root = defaultRoot) {
         size.height,
         format,
         raw.length,
-        web.length,
+        web.data.length,
         thumb.length,
         Date.now(),
+        'hd',
+        web.info.width,
+        web.info.height,
       )
     } catch (err) {
       clean(Object.values(files))
@@ -268,7 +296,103 @@ export function openStore(root = defaultRoot) {
     }
     return { photo: get(id), duplicate: false }
   }
-  function apply(ids: string[], action: Action, value?: unknown) {
+  async function publish(ids: string[], value: unknown = 'hd') {
+    if (typeof value !== 'string' || !Object.hasOwn(profiles, value))
+      throw new Invalid('请选择发布画质')
+    const profile = value as Profile
+    const photos = select(ids)
+    if (photos.some((p) => p.deleted)) throw new Invalid('请先恢复图片')
+    const stage = mkdtempSync(join(root, 'temp', 'publish-'))
+    const jobs = []
+    const changed: { target: string; backup?: string }[] = []
+    try {
+      // Encode sequentially and stage on disk before touching any live copy.
+      for (const p of photos) {
+        const raw = readFileSync(paths(p).original)
+        const record = db
+          .prepare('SELECT hash FROM photos WHERE id=?')
+          .get(p.id)
+        if (!record || digest(raw) !== record.hash)
+          throw new Invalid('原图已变化，已停止发布')
+        const { image, format, meta } = await decode(raw)
+        if (
+          !profiles[profile].edge &&
+          Math.max(meta.width, meta.height) > 16383
+        )
+          throw new Invalid('WebP 单边上限为 16383 px，请选择高清或标准')
+        const { data, info } = await encode(image, format, profile)
+        const d = new Date(p.created)
+        const key =
+          p.published ||
+          [
+            d.getFullYear(),
+            String(d.getMonth() + 1).padStart(2, '0'),
+            p.id + '.webp',
+          ].join('/')
+        const file = join(stage, p.id)
+        writeFileSync(file, data)
+        jobs.push({ p, key, file, info, hash: digest(data) })
+      }
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        for (const { p, key, file, info, hash } of jobs) {
+          const current = get(p.id)
+          if (
+            current.deleted ||
+            current.published !== p.published ||
+            current.profile !== p.profile ||
+            current.webBytes !== p.webBytes
+          )
+            throw new Invalid('图片状态已变化，请刷新')
+          const web = paths(p).web
+          const dest = join(root, 'published', key)
+          mkdirSync(dirname(dest), { recursive: true })
+          if (existsSync(dest)) {
+            if (
+              !p.published ||
+              !lstatSync(dest).isFile() ||
+              !lstatSync(web).isFile()
+            )
+              throw new Invalid('发布路径冲突')
+            const prev = readFileSync(dest)
+            if (prev.length !== p.webBytes || !prev.equals(readFileSync(web)))
+              throw new Invalid('发布副本不一致，请核对后再发布')
+            db.prepare(
+              'INSERT OR IGNORE INTO versions(id,hash) VALUES (?,?)',
+            ).run(p.id, digest(prev))
+          }
+          db.prepare(
+            'INSERT OR IGNORE INTO versions(id,hash) VALUES (?,?)',
+          ).run(p.id, hash)
+          const second = file + '.published'
+          copyFileSync(file, second)
+          for (const [source, target] of [
+            [file, web],
+            [second, dest],
+          ]) {
+            const backup = existsSync(target) ? source + '.backup' : undefined
+            if (backup) linkSync(target, backup)
+            renameSync(source, target)
+            changed.push({ target, backup })
+          }
+          db.prepare(
+            'UPDATE photos SET published=?,profile=?,webWidth=?,webHeight=?,webBytes=? WHERE id=?',
+          ).run(key, profile, info.width, info.height, info.size, p.id)
+        }
+        db.exec('COMMIT')
+      } catch (e) {
+        db.exec('ROLLBACK')
+        for (const { target, backup } of changed.reverse()) {
+          if (backup) renameSync(backup, target)
+          else rmSync(target, { force: true })
+        }
+        throw e
+      }
+    } finally {
+      rmSync(stage, { recursive: true, force: true })
+    }
+  }
+  function select(ids: string[]) {
     if (
       !Array.isArray(ids) ||
       !ids.length ||
@@ -276,7 +400,10 @@ export function openStore(root = defaultRoot) {
       ids.some((id) => typeof id !== 'string')
     )
       throw new Invalid('请选择图片')
-    const selected = [...new Set(ids)].map(get)
+    return [...new Set(ids)].map(get)
+  }
+  function apply(ids: string[], action: Action, value?: unknown) {
+    const selected = select(ids)
     const recycle = action === 'purge' || action === 'restore'
     for (const p of selected) {
       if (Boolean(p.deleted) !== recycle)
@@ -284,32 +411,12 @@ export function openStore(root = defaultRoot) {
       if (action === 'trash' && p.published)
         throw new Invalid('请先撤回已发布的图片')
     }
-    const created: string[] = []
+
     const remove: string[] = []
     db.exec('BEGIN IMMEDIATE')
     try {
       for (const p of selected) {
         switch (action) {
-          case 'publish': {
-            const d = new Date(p.created)
-            const key =
-              p.published ||
-              [
-                d.getFullYear(),
-                String(d.getMonth() + 1).padStart(2, '0'),
-                p.id + '.webp',
-              ].join('/')
-            const dest = join(root, 'published', key)
-            if (!existsSync(dest)) {
-              atomicCopy(paths(p).web, dest)
-              created.push(dest)
-            }
-            db.prepare('UPDATE photos SET published=? WHERE id=?').run(
-              key,
-              p.id,
-            )
-            break
-          }
           case 'withdraw':
             if (p.published) remove.push(join(root, 'published', p.published))
             db.prepare('UPDATE photos SET published=NULL WHERE id=?').run(p.id)
@@ -344,7 +451,7 @@ export function openStore(root = defaultRoot) {
       db.exec('COMMIT')
     } catch (err) {
       db.exec('ROLLBACK')
-      clean(created)
+
       throw err
     }
     clean(remove)
@@ -359,6 +466,8 @@ export function openStore(root = defaultRoot) {
     removeAlbum,
     edit,
     ingest,
+    publish,
+    knownVersion,
     apply,
   }
 }

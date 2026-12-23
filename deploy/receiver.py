@@ -44,7 +44,7 @@ def receive(root, stream):
             raise ValueError()
         archived.parent.mkdir(parents=True, exist_ok=True)
         os.replace(str(path), str(archived))
-    elif op == 'put':
+    elif op in ('put', 'replace'):
         data = stream.read(LIMIT + 1)
         if (len(data) > LIMIT or data[:4] != b'RIFF' or data[8:12] != b'WEBP'
                 or int.from_bytes(data[4:8], 'little') + 8 != len(data)
@@ -55,7 +55,16 @@ def receive(root, stream):
             tmp.write(data)
             tmp.flush()
             os.fchmod(tmp.fileno(), 0o644)
-            os.link(tmp.name, str(path))
+            if op == 'replace':
+                if not path.is_file() or digest(path.read_bytes()) != msg['previous']:
+                    raise ValueError()
+                # Keep the old file visible until the new copy is ready.
+                with tempfile.TemporaryDirectory(dir=str(root / 'staging')) as folder:
+                    ready = os.path.join(folder, 'ready')
+                    os.link(tmp.name, ready)
+                    os.replace(ready, str(path))
+            else:
+                os.link(tmp.name, str(path))
     else:
         raise ValueError()
     return {'ok': True}

@@ -93,7 +93,9 @@ export function makeApp(
   app.post<{ Body: { ids: string[]; action: Action; value?: unknown } }>(
     '/api/actions',
     async (req) => {
-      store.apply(req.body.ids, req.body.action, req.body.value)
+      if (req.body.action === 'publish')
+        await store.publish(req.body.ids, req.body.value ?? 'hd')
+      else store.apply(req.body.ids, req.body.action, req.body.value)
       return library()
     },
   )

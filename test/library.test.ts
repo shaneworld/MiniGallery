@@ -38,7 +38,7 @@ test('原图、方向、隐私、去重与回收站', async (t) => {
     const meta = await sharp(s.paths(photo).web).metadata()
     assert.deepEqual(
       [meta.width, meta.height, meta.format, meta.exif],
-      [800, 1600, 'webp', undefined],
+      [1000, 2000, 'webp', undefined],
     )
     s.album('旅行')
     s.edit(id, {
@@ -51,7 +51,7 @@ test('原图、方向、隐私、去重与回收站', async (t) => {
     assert.equal(s.get(id).album, null)
     s.apply([id], 'trash')
     await assert.rejects(s.ingest(bytes, '山.jpg'))
-    assert.throws(() => s.apply([id], 'publish'))
+    await assert.rejects(s.publish([id]))
     s.apply([id], 'restore')
     assert.throws(() => s.apply([id], 'purge'))
     s.apply([id], 'trash')
@@ -70,7 +70,7 @@ test('同源访问与本地发布、重启、导出、撤回', async (t) => {
   const { photo } = await s.ingest(bytes, '风景.jpg')
   const ids = [photo.id]
   assert.throws(() => markdown(photo))
-  s.apply(ids, 'publish')
+  await s.publish(ids)
   assert.throws(() => s.apply(ids, 'trash'))
   const p = s.get(photo.id)
   const url = '/gallery/' + p.published
@@ -117,4 +117,80 @@ test('同源访问与本地发布、重启、导出、撤回', async (t) => {
   } finally {
     await app.close()
   }
+})
+
+test('四档画质从原图编码，历史版本可更新，重新发布保留路径', async (t) => {
+  const { exportBlog } = await import('../server/export.ts')
+  const { planSync, syncOne } = await import('../server/remote.ts')
+  const root = fixture(t)
+  const s = openStore(root)
+  t.after(() => s.db.close())
+  const original = await sharp({
+    create: { width: 4000, height: 200, channels: 3, background: '#445588' },
+  })
+    .png()
+    .toBuffer()
+  const { photo: p } = await s.ingest(original, '测试.png')
+  const ids = [p.id]
+  assert.equal(p.webWidth, 3840)
+  await assert.rejects(s.publish(ids, 'bad'))
+  await s.publish(ids, 'standard')
+  assert.equal(s.get(p.id).webWidth, 2560)
+  const key = s.get(p.id).published!
+  const blog = join(root, 'hugo')
+  mkdirSync(blog)
+  writeFileSync(join(blog, 'hugo.toml'), '')
+  assert.equal(exportBlog(s, blog).copied, 1)
+  const files: Record<string, string> = {}
+  const remote = {
+    base: 'https://example.org/',
+    list: async () => files,
+    send: async (req: import('../src/model.ts').SyncChange) => {
+      assert.equal(req.previous, files[key])
+      files[key] = req.hash
+    },
+  }
+  const first = (await planSync(s, remote)).items[0]
+  files[key] = first.hash
+  await s.publish(ids)
+  assert.equal(s.get(p.id).webWidth, 3840)
+  const update = (await planSync(s, remote)).items[0]
+  assert.equal(update.state, 'update')
+  assert.equal(update.previous, first.hash)
+  await assert.rejects(
+    syncOne(s, remote, {
+      op: 'replace',
+      key,
+      hash: update.hash,
+      previous: '0'.repeat(64),
+    }),
+  )
+  await syncOne(s, remote, {
+    op: 'replace',
+    key,
+    hash: update.hash,
+    previous: first.hash,
+  })
+  assert.equal((await planSync(s, remote)).items[0].state, 'same')
+  assert.equal(exportBlog(s, blog).copied, 1)
+  assert.equal(exportBlog(s, blog).copied, 0)
+  await s.publish(ids, 'lossless')
+  assert.equal(s.get(p.id).webWidth, 4000)
+  assert.ok(
+    (await sharp(s.paths(p).web).raw().toBuffer()).equals(
+      await sharp(original).raw().toBuffer(),
+    ),
+  )
+  await s.publish(ids, 'original')
+  assert.equal(s.get(p.id).webWidth, 4000)
+  assert.equal(s.get(p.id).published, key)
+  assert.deepEqual(readFileSync(s.paths(p).original), original)
+  const { photo: q } = await s.ingest(bytes, '另一张.jpg')
+  await s.publish([q.id])
+  const before = readFileSync(s.paths(p).web)
+  writeFileSync(join(root, 'published', s.get(q.id).published!), 'changed')
+  await assert.rejects(s.publish([p.id, q.id], 'standard'))
+  assert.deepEqual(readFileSync(s.paths(p).web), before)
+  assert.deepEqual(readFileSync(join(root, 'published', key)), before)
+  assert.equal(s.get(p.id).profile, 'original')
 })
