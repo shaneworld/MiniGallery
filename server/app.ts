@@ -1,3 +1,5 @@
+import { configuredRemote, planSync, syncOne, type Remote } from './remote.ts'
+import type { SyncChange } from '../src/model.ts'
 import { homedir } from 'node:os'
 import { exportBlog } from './export.ts'
 import Fastify from 'fastify'
@@ -12,8 +14,12 @@ export function makeApp(
   root?: string,
   port = 8760,
   blog = join(homedir(), 'Blog'),
+  remote: Remote | undefined = root || process.env.MINIGALLERY_ROOT
+    ? undefined
+    : configuredRemote(),
 ) {
   const store = openStore(root)
+  const library = () => ({ ...store.library(), remote: remote?.base })
   const app = Fastify({ bodyLimit: 512 * 1024 })
   const hosts = new Set(['127.0.0.1:' + port, 'localhost:' + port])
   app.addHook('onClose', async () => store.db.close())
@@ -52,7 +58,15 @@ export function makeApp(
   app.post<{ Body: { ids: string[] } }>('/api/export', async (req) =>
     exportBlog(store, blog, req.body?.ids ?? []),
   )
-  app.get('/api/library', async () => store.library())
+  app.get('/api/library', async () => library())
+  app.post('/api/sync/plan', async () => {
+    if (!remote) throw new Invalid('未配置公网同步')
+    return planSync(store, remote)
+  })
+  app.post<{ Body: SyncChange }>('/api/sync', async (req) => {
+    if (!remote) throw new Invalid('未配置公网同步')
+    return syncOne(store, remote, req.body)
+  })
   app.post<{ Querystring: { album?: string } }>('/api/upload', async (req) => {
     const file = await req.file()
     if (!file) throw new Invalid('请选择文件')
@@ -62,25 +76,25 @@ export function makeApp(
     '/api/albums',
     async (req) => {
       store.album(req.body.name, req.body.id)
-      return store.library()
+      return library()
     },
   )
   app.delete<{ Params: { id: string } }>('/api/albums/:id', async (req) => {
     store.removeAlbum(req.params.id)
-    return store.library()
+    return library()
   })
   app.patch<{ Params: { id: string }; Body: Partial<Photo> }>(
     '/api/photos/:id',
     async (req) => {
       store.edit(req.params.id, req.body)
-      return store.library()
+      return library()
     },
   )
   app.post<{ Body: { ids: string[]; action: Action; value?: unknown } }>(
     '/api/actions',
     async (req) => {
       store.apply(req.body.ids, req.body.action, req.body.value)
-      return store.library()
+      return library()
     },
   )
   app.get<{ Params: { id: string; kind: string } }>(

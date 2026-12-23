@@ -20,6 +20,7 @@ export interface Album {
   name: string
 }
 export interface Library {
+  remote?: string
   photos: Photo[]
   albums: Album[]
   root: string
@@ -27,13 +28,28 @@ export interface Library {
 }
 export type Action =
   'publish' | 'withdraw' | 'favorite' | 'trash' | 'restore' | 'purge' | 'album'
-export function markdown(photo: Photo) {
+export function markdown(
+  photo: Pick<Photo, 'title' | 'published'>,
+  base = 'gallery/',
+) {
   if (!photo.published) throw new Error('请先发布')
   return (
     '![' +
     photo.title.replace(/[\\[\]]/g, '\\$&').replace(/[\r\n]/g, ' ') +
-    '](gallery/' +
+    '](' +
+    base +
     photo.published +
     ')'
   )
 }
+
+export interface SyncItem {
+  key: string
+  title: string
+  hash: string
+  state: 'new' | 'same' | 'conflict' | 'remote'
+  bytes?: number
+  id?: string
+}
+export type SyncPlan = { base: string; items: SyncItem[] }
+export type SyncChange = { op: 'put' | 'withdraw'; key: string; hash: string }

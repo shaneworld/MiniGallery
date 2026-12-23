@@ -986,3 +986,70 @@ h2 + .form {
   justify-content: space-between;
   flex-wrap: wrap;
 }
+.export-buttons {
+  flex-wrap: wrap;
+}
+dialog:has(.sync-panel) {
+  width: min(540px, 94vw);
+}
+.sync-panel {
+  gap: 12px;
+}
+.sync-panel > p,
+.sync-panel > .row {
+  font-size: 13px;
+}
+.sync-panel [role='alert'],
+.sync-panel [data-state='conflict'] {
+  color: var(--bad);
+}
+.sync-panel [role='status'],
+.sync-panel [data-state='same'] {
+  color: var(--green);
+}
+.sync-list {
+  overflow: auto;
+  max-height: 40dvh;
+}
+.sync-item {
+  border-bottom: 1px solid var(--edge);
+  padding: 10px 0;
+  gap: 6px;
+}
+.sync-item img {
+  width: 42px;
+  height: 42px;
+  border-radius: 7px;
+  object-fit: cover;
+}
+.sync-name {
+  flex: 1;
+  min-width: 0;
+  padding: 0 4px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.sync-name small {
+  color: var(--low);
+}
+.sync-panel .sync-item input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--green);
+  padding: 0;
+}
+@media (max-width: 460px) {
+  dialog:has(.sync-panel) .dialog-inner {
+    padding: 20px 16px;
+  }
+  .sync-item {
+    gap: 2px;
+  }
+  .sync-item img {
+    width: 34px;
+    height: 34px;
+  }
+  .export-buttons {
+    gap: 6px;
+  }
+}

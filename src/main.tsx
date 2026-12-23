@@ -1,6 +1,9 @@
+import { api } from './api.ts'
+import { SyncPanel } from './SyncPanel.tsx'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
+  CloudUpload,
   Images,
   Heart,
   Trash2,
@@ -63,6 +66,7 @@ type Theme = keyof typeof themes
 type Modal =
   | { kind: 'album'; album?: Album }
   | { kind: 'settings' }
+  | { kind: 'sync'; ids: string[] }
   | { kind: 'detail'; id: string }
   | { kind: 'action'; action: Action; ids: string[] }
 const actionText = {
@@ -77,7 +81,8 @@ const actionText = {
 const hints = {
   publish:
     '将生成去除照片元数据的 WebP 副本，存放在本机 published 目录。不会上传到公网。',
-  withdraw: '移除本机的发布副本，原图保留。已经导出到博客的文件不受影响。',
+  withdraw:
+    '移除本机的发布副本，原图保留。已导出的文件和公网副本仍会保留。请在「公网同步」中单独撤回公网副本。',
   trash: '图片移入回收站后可以恢复。已发布的图片需要先撤回。',
   purge: '将从本机彻底删除原图和衍生图片。此操作无法撤销。',
   restore: '图片会恢复到原先的相册。',
@@ -102,24 +107,6 @@ const media = (p: Photo, kind = 'thumb') => '/api/media/' + p.id + '/' + kind
 const url = (p: Photo) => '/gallery/' + p.published
 const title = (p: Photo) => p.title
 const initial: Library = { root: '', free: 0, albums: [], photos: [] }
-async function api<T>(
-  path: string,
-  method = 'GET',
-  body?: unknown,
-): Promise<T> {
-  const upload = body instanceof FormData
-  const r = await fetch('/api/' + path, {
-    method,
-    headers: {
-      'X-MiniGallery': '1',
-      ...(!upload && body ? { 'Content-Type': 'application/json' } : {}),
-    },
-    body: upload ? body : JSON.stringify(body),
-  })
-  const data = await r.json()
-  if (!r.ok) throw new Error(data.error || '操作失败')
-  return data
-}
 function Dialog({
   children,
   close,
@@ -422,6 +409,9 @@ function App() {
       window.removeEventListener('keydown', key)
     }
   })
+  const closePanel = () => {
+    if (!busy) setModal(null)
+  }
   const notice = toast && (
     <div className="toast" role="status">
       {toast}
@@ -649,14 +639,32 @@ function App() {
           {section === 'published' && (
             <div className="hint export">
               <span>
-                仅在本机发布。导出后可在「别册」中使用 Markdown 引用。
+                本地发布不会自动上传。
+                {library.remote
+                  ? '公网同步与博客导出可独立使用。'
+                  : '导出后可在「别册」中引用。'}
               </span>
-              {!!toExport.length && (
-                <button className="outline" onClick={exportPhotos}>
-                  <BookOpen />
-                  导出到博客 · {toExport.length}
-                </button>
-              )}
+              <div className="row export-buttons">
+                {' '}
+                {!!toExport.length && (
+                  <button className="outline" onClick={exportPhotos}>
+                    <BookOpen />
+                    导出到博客 · {toExport.length}
+                  </button>
+                )}
+                {library.remote && (
+                  <button
+                    className="primary"
+                    disabled={!!upload}
+                    onClick={() =>
+                      setModal({ kind: 'sync', ids: toExport.map((p) => p.id) })
+                    }
+                  >
+                    <CloudUpload />
+                    公网同步
+                  </button>
+                )}
+              </div>
             </div>
           )}
           {section === 'trash' && (
@@ -843,7 +851,9 @@ function App() {
                     {picked.every((p) => p.published) ? (
                       <>
                         <button
-                          onClick={() => copy(picked.map(markdown).join('\n'))}
+                          onClick={() =>
+                            copy(picked.map((p) => markdown(p)).join('\n'))
+                          }
                         >
                           <Copy />
                           Markdown
@@ -881,14 +891,18 @@ function App() {
         </div>
       )}
       {modal && (
-        <Dialog close={() => setModal(null)} wide={!!detail}>
+        <Dialog close={closePanel} wide={!!detail}>
           <button
             className="icon close"
             aria-label="关闭"
-            onClick={() => setModal(null)}
+            disabled={busy}
+            onClick={closePanel}
           >
             <X />
           </button>
+          {modal.kind === 'sync' && (
+            <SyncPanel ids={modal.ids} copy={copy} setBusy={setBusy} />
+          )}
           {modal.kind === 'settings' && (
             <>
               <h2>图库设置</h2>

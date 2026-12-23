@@ -8,6 +8,7 @@
 npm ci
 npm run build
 npm test
+python3 -m unittest discover -s test
 MINIGALLERY_ROOT="$(mktemp -d)" PORT=18760 npm start
 ```
 
@@ -21,6 +22,7 @@ MINIGALLERY_ROOT="$(mktemp -d)" PORT=18760 npm start
 | server/app.ts | 本机访问限制、API、静态文件 |
 | server/store.ts | SQLite、文件存储、图片处理与状态转换 |
 | server/export.ts | Hugo 导出及文件冲突检查 |
+| server/remote.ts、deploy/ | 同步清单、SSH 传输、受限接收端和 Nginx 模板 |
 | scripts/ | 数据库快照、命令行导出和 macOS 服务管理 |
 | test/ | 使用临时目录运行的自动化测试 |
 

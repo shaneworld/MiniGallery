@@ -24,3 +24,4 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: python3 -m py_compile scripts/service.py
+      - run: python3 -m unittest discover -s test

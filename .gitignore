@@ -25,3 +25,9 @@ published/
 database/
 backups/
 /temp/
+
+# Optional SSH configuration
+remote.json
+known_hosts
+upload
+upload.pub

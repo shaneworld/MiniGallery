@@ -1,0 +1,47 @@
+# 可选的 ECS 图片同步
+
+MiniGallery 使用本地管理界面和独立的 SSH 上传账号。公网通过现有 HTTPS 站点的 `/gallery/` 提供图片，Mac 关机后已同步的图片仍可访问。无需映射本机 8760 端口。以下模板适用于一台 Linux 主机、一个默认图库和一个同时提供 SSH 与 HTTPS 的主机名。
+
+## Mac 配置
+
+在当前用户的 `~/.config/minigallery/` 中存放以下文件。目录权限为 700，私钥权限为 600。请将这些文件留在仓库外。
+
+| 文件 | 用途 |
+| --- | --- |
+| remote.json | 例如 `{"host":"images.example.org"}`。主机名或 IPv4，使用 SSH 22 和 HTTPS 443 |
+| upload / upload.pub | 独立的 Ed25519 客户端密钥对，公钥安装在服务器上 |
+| known_hosts | 通过可信渠道核对过的服务器 SSH 主机公钥记录 |
+
+首次配置可用 `ssh-keygen -t ed25519 -f ~/.config/minigallery/upload` 创建专用密钥。服务运行在非交互模式，必须能在当前用户会话中使用该密钥。服务忽略默认 SSH 配置。更换服务器时先核对主机指纹，再更新专用 known_hosts。
+
+配置后重启 MiniGallery。在「已发布」页打开「公网同步」会从服务器获取文件清单。自定义 `MINIGALLERY_ROOT` 的实例默认禁用同步，避免临时图库误操作真实站点。若要停用，请将 remote.json 移出配置目录后重启。停用不会移除已公开的文件。
+
+## Linux 接收端
+
+1. 建立无 sudo 权限的系统用户和组 minigallery，禁用密码登录，使用 /bin/sh 执行强制命令。主目录 /home/minigallery 和 .ssh 由 root 管理。只安装专用上传公钥。
+2. 将 [receiver.py](../deploy/receiver.py) 安装至 /usr/local/bin/minigallery-receive，由 root 持有，权限 755。它只使用 Python 3 标准库。在该用户的 .ssh/authorized_keys 中，将以下占位公钥替换成 upload.pub 内容，整条记录保持在一行。文件由 root 持有，对 minigallery 可读、不可写。
+
+```text
+restrict,command="/usr/bin/python3 -I /usr/local/bin/minigallery-receive" ssh-ed25519 <public-key> minigallery
+```
+
+3. 创建 /var/www/minigallery，由 root 持有，权限 755。以下三个子目录由 minigallery 持有，必须位于同一文件系统。
+
+| 目录 | 权限 | 用途 |
+| --- | --- | --- |
+| gallery | 755 | 公开的 WebP 文件 |
+| staging | 700 | 临时写入和文件锁 |
+| withdrawn | 711 | 撤回归档，允许 Nginx 检查文件是否存在 |
+
+4. 备份现有 Nginx 配置。检查站点是否已有 /gallery/ 路由。将 [gallery.nginx](../deploy/gallery.nginx) 中的 /var/www/example-blog/current 换成 Hugo 的实际站点根目录。将模板作为独立 include 加到 HTTPS server 块，运行 `nginx -t` 通过后再 reload。不要将整个 /var/www/minigallery 暴露为站点目录。
+5. 用公开测试图检查上传、HTTPS 读取、撤回后 404、原有站点路径。回滚时移除该 include 并检查配置后重载，撤销上传公钥。回滚前请确认文章引用已迁移。
+
+## 同步和撤回
+
+「公网同步」比较本地发布副本、衍生图和 ECS 清单。清单仅含相对路径及 SHA-256 摘要。名称、标签、相册和原图留在本机。列表会逐个读取文件计算摘要，大图库的检查时间随总大小增加。
+
+- 选择或搜索可限制待上传项。只有手动勾选后点击上传才发送图片。接收端按年月和 UUID 校验路径，限制每张 16 MiB，拒绝覆盖同名文件。批量上传中断后可刷新清单继续。
+- 已同步的图片可复制绝对 HTTPS 链接或 Markdown。同名不同内容或本地副本异常时，先检查文件来源，界面不会强制覆盖。
+- 仅公网保留的项目总会显示。先撤回本地发布，再在同步窗口核对图片链接并单独确认撤回。服务将服务器文件移入非公开归档，仍占用磁盘空间。撤回不影响他人已保存的副本。
+- 同路径的公网图片优先于 Hugo 导出文件。存在撤回归档时会阻止回退到 Hugo 的同名副本。仅通过 Hugo 部署且未上传至独立目录的图片须通过博客流程撤回。移除归档前检查是否仍有同路径的博客文件。
+- 该账号的密钥可上传和撤回图片，应仅由可信的本机用户使用。管理端没有多用户身份验证。定期检查 ECS 剩余空间、HTTPS 证书续期及备份。
