@@ -1,3 +1,4 @@
+import { ConnectionForm } from './ConnectionForm.tsx'
 import { api } from './api.ts'
 import { SyncPanel } from './SyncPanel.tsx'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -82,7 +83,7 @@ const actionText = {
 }
 const hints = {
   publish:
-    '将生成去除照片元数据的 WebP 副本，存放在本机 published 目录。不会上传到公网。',
+    '将生成去除元数据的发布副本，存放在本机 published 目录。不会上传到公网。',
   withdraw:
     '移除本机的发布副本，原图保留。已导出的文件和公网副本仍会保留。请在「公网同步」中单独撤回公网副本。',
   trash: '图片移入回收站后可以恢复。已发布的图片需要先撤回。',
@@ -574,7 +575,7 @@ function App() {
             ref={picker}
             type="file"
             multiple
-            accept="image/jpeg,image/png,image/avif,image/webp,.heic,.heif"
+            accept="image/jpeg,image/png,image/avif,image/webp,image/svg+xml,.svg,.heic,.heif"
             onChange={(e) => {
               void importFiles(Array.from(e.target.files || []))
               e.target.value = ''
@@ -728,7 +729,10 @@ function App() {
                     <ImagePlus />
                     选择图片
                   </button>
-                  <small>JPEG · PNG · WebP · AVIF · HEIC　单张最多 40 MB</small>
+                  <small>
+                    JPEG · PNG · WebP · AVIF · HEIC · SVG　SVG 4 MiB，其他 40
+                    MiB
+                  </small>
                 </>
               ) : (
                 <>
@@ -860,9 +864,11 @@ function App() {
                           <Copy />
                           Markdown
                         </button>
-                        <button onClick={() => ask('publish', selected)}>
-                          调整画质
-                        </button>
+                        {picked.some((p) => p.format !== 'svg') && (
+                          <button onClick={() => ask('publish', selected)}>
+                            调整画质
+                          </button>
+                        )}
                         <button onClick={() => ask('withdraw', selected)}>
                           撤回
                         </button>
@@ -925,14 +931,10 @@ function App() {
                     ))}
                   </select>
                 </label>
+                <ConnectionForm refresh={refresh} setBusy={setBusy} />
                 <div>
                   数据目录<p className="path">{library.root}</p>
                 </div>
-                <p>
-                  所有图片默认私有。默认高清保留至多 3840 px，PNG
-                  使用无损编码。可在发布时选择画质。使用项目中的 npm run
-                  export:blog 可将发布副本复制到本地博客。
-                </p>
                 <div className="row">
                   <span>本机图库 · {photos.length} 张</span>
                   <span>{size(usage)}</span>
@@ -1081,6 +1083,12 @@ function App() {
 
 function ProfileChooser({ photos }: { photos: Photo[] }) {
   const [choice, setChoice] = useState<Profile>('hd')
+  if (photos.every((p) => p.format === 'svg'))
+    return (
+      <p>
+        将保留 SVG 矢量格式和文字，移除元数据与注释。请确认图中文字可以公开。
+      </p>
+    )
   const { edge, note } = profiles[choice]
   const p = photos[0]
   const factor = edge ? Math.min(1, edge / Math.max(p.width, p.height)) : 1
@@ -1100,7 +1108,12 @@ function ProfileChooser({ photos }: { photos: Photo[] }) {
           </label>
         ))}
       </div>
-      <p>{note}</p>
+      <p>
+        {note}
+        {photos.some((p) => p.format === 'svg')
+          ? ' SVG 始终保留矢量格式。'
+          : ''}
+      </p>
       {photos.length === 1 && (
         <strong>
           预计尺寸　{Math.round(p.width * factor)} ×{' '}
@@ -1277,18 +1290,22 @@ function Inspector({
                   </div>
                   <div className="row">
                     <small>
-                      {p.profile === 'legacy'
-                        ? '旧版'
-                        : profiles[p.profile].name}{' '}
+                      {p.format === 'svg'
+                        ? 'SVG 矢量图'
+                        : p.profile === 'legacy'
+                          ? '旧版'
+                          : profiles[p.profile].name}{' '}
                       ·{' '}
                       {p.webWidth
                         ? p.webWidth + ' × ' + p.webHeight
                         : '长边 ≤ 1600'}{' '}
                       · {size(p.webBytes)}
                     </small>
-                    <button onClick={() => ask('publish', [p.id])}>
-                      调整画质
-                    </button>
+                    {p.format !== 'svg' && (
+                      <button onClick={() => ask('publish', [p.id])}>
+                        调整画质
+                      </button>
+                    )}
                   </div>
                   <button className="primary" onClick={() => copy(markdown(p))}>
                     <Copy />
@@ -1305,7 +1322,10 @@ function Inspector({
                 </>
               ) : (
                 <>
-                  <small>仅自己可见 · WebP {size(p.webBytes)}</small>
+                  <small>
+                    仅自己可见 · {p.format === 'svg' ? 'SVG' : 'WebP'}{' '}
+                    {size(p.webBytes)}
+                  </small>
                   <button
                     className="primary"
                     onClick={() => ask('publish', [p.id])}

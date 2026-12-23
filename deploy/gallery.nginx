@@ -3,17 +3,19 @@ location ^~ /gallery/ {
     autoindex off;
     disable_symlinks on;
     limit_except GET { deny all; }
-    types { image/webp webp; }
+    types { image/webp webp; image/svg+xml svg; }
+    add_header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; sandbox" always;
     add_header X-Content-Type-Options nosniff always;
     add_header X-Robots-Tag "noindex, nofollow" always;
     add_header Cache-Control "no-cache";
-    if ($uri !~ "^/gallery/[0-9]{4}/[0-9]{2}/[a-f0-9-]{36}\.webp$") { return 404; }
+    if ($uri !~ "^/gallery/[0-9]{4}/[0-9]{2}/[a-f0-9-]{36}\.(webp|svg)$") { return 404; }
     try_files $uri @gallery_hugo;
 }
 
 location @gallery_hugo {
     root /var/www/example-blog/current;
     if (-f /var/www/minigallery/withdrawn$uri) { return 404; }
+    add_header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; sandbox" always;
     add_header X-Content-Type-Options nosniff always;
     add_header X-Robots-Tag "noindex, nofollow" always;
     add_header Cache-Control "no-cache";

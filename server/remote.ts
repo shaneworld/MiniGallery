@@ -1,28 +1,91 @@
 import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { randomUUID, createHash } from 'node:crypto'
+import {
+  writeFileSync,
+  renameSync,
+  rmSync,
+  mkdirSync,
+  existsSync,
+  lstatSync,
+  readFileSync,
+  realpathSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { SyncChange, SyncPlan, SyncItem, Photo } from '../src/model.ts'
+import type {
+  Connection,
+  SyncChange,
+  SyncPlan,
+  SyncItem,
+  Photo,
+} from '../src/model.ts'
 import { Invalid, type openStore } from './store.ts'
 
 const validKey =
-  /^[0-9]{4}\/(?:0[1-9]|1[0-2])\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.webp$/
+  /^[0-9]{4}\/(?:0[1-9]|1[0-2])\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.(?:webp|svg)$/
 const validHash = /^[0-9a-f]{64}$/
 type Store = ReturnType<typeof openStore>
 export interface Remote {
+  connection?: Connection
+  target?: string
   base: string
   list(): Promise<Record<string, string>>
   send(change: SyncChange, data?: Buffer): Promise<void>
 }
 
+const dir = join(homedir(), '.config/minigallery')
+const config = join(dir, 'remote.json')
+export function connection(input: Partial<Connection>): Connection {
+  const host =
+    typeof input?.host === 'string' ? input.host.trim().toLowerCase() : ''
+  if (
+    !host ||
+    host.length > 253 ||
+    !host
+      .split('.')
+      .every((part) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part))
+  )
+    throw new Invalid('SSH 地址请填写 IPv4 或主机名，不含协议和路径')
+  const port = input.port === undefined ? 22 : input.port
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw new Invalid('SSH 端口应为 1 到 65535')
+  const base =
+    input.base === undefined || input.base === ''
+      ? 'https://' + host + '/gallery/'
+      : input.base
+  if (
+    typeof base !== 'string' ||
+    !/^https:\/\/[a-z0-9.-]+(?::\d+)?(?:\/[a-z0-9._~-]*)*$/i.test(base) ||
+    !URL.canParse(base) ||
+    base.split('/').some((x) => x === '..' || x === '.')
+  )
+    throw new Invalid('请填写 HTTPS 图片前缀，不含参数、片段或凭据')
+  return { host, port, base: new URL(base).href.replace(/\/+$/, '') + '/' }
+}
+export function saveConnection(settings: Connection) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const tmp = config + '.' + randomUUID()
+  try {
+    writeFileSync(tmp, JSON.stringify(settings, null, 2) + '\n', {
+      mode: 0o600,
+      flag: 'wx',
+    })
+    renameSync(tmp, config)
+  } finally {
+    rmSync(tmp, { force: true })
+  }
+}
 export function configuredRemote(): Remote | undefined {
-  const dir = join(homedir(), '.config/minigallery')
-  const config = join(dir, 'remote.json')
   if (!existsSync(config)) return
-  const { host } = JSON.parse(readFileSync(config, 'utf8'))
-  if (typeof host !== 'string' || !/^[a-z0-9][a-z0-9.-]*$/i.test(host))
-    throw new Invalid('请检查远端地址')
+  try {
+    return sshRemote(connection(JSON.parse(readFileSync(config, 'utf8'))))
+  } catch {
+    console.error('服务器配置无效，请在图库设置中重新填写')
+    return
+  }
+}
+export function sshRemote(settings: Connection): Remote {
+  const { host, port, base } = settings
   function call(
     header: SyncChange | { op: 'list' },
     data?: Buffer,
@@ -34,6 +97,8 @@ export function configuredRemote(): Remote | undefined {
         '/usr/bin/ssh',
         [
           '-T',
+          '-p',
+          String(port),
           '-F',
           '/dev/null',
           '-o',
@@ -51,7 +116,20 @@ export function configuredRemote(): Remote | undefined {
           'minigallery@' + host,
         ],
         { timeout: 90000, maxBuffer: 16 * 1024 * 1024 },
-        (err, stdout) => {
+        (err, stdout, stderr) => {
+          if (
+            err &&
+            /Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(
+              stderr,
+            )
+          )
+            return reject(
+              new Invalid('主机密钥未验证或已变更，请核对专用 known_hosts'),
+            )
+          if (err && /permission denied|identity file/i.test(stderr))
+            return reject(
+              new Invalid('SSH 身份验证失败，请检查专用上传密钥和服务器授权'),
+            )
           if (err) return fail()
           try {
             resolve(JSON.parse(stdout))
@@ -66,7 +144,9 @@ export function configuredRemote(): Remote | undefined {
     })
   }
   return {
-    base: 'https://' + host + '/gallery/',
+    base,
+    connection: settings,
+    target: randomUUID(),
     async list() {
       const result = await call({ op: 'list' })
       if (
@@ -99,7 +179,7 @@ function local(store: Store, p: Photo) {
   if (
     !key ||
     !validKey.test(key) ||
-    !key.endsWith('/' + p.id + '.webp') ||
+    !key.endsWith('/' + p.id + (p.format === 'svg' ? '.svg' : '.webp')) ||
     p.deleted
   )
     throw new Invalid('图片未发布')
@@ -157,7 +237,7 @@ export async function planSync(
   }
   for (const [key, hash] of files)
     items.push({ key, title: key, hash, state: 'remote' })
-  return { base: remote.base, items }
+  return { base: remote.base, target: remote.target, items }
 }
 
 export async function syncOne(
@@ -165,6 +245,8 @@ export async function syncOne(
   remote: Remote,
   change: SyncChange,
 ) {
+  if (remote.target && change?.target !== remote.target)
+    throw new Invalid('服务器配置已变化，请刷新同步状态')
   const { op, key, hash } = change || {}
   if (
     typeof key !== 'string' ||

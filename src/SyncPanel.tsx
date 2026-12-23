@@ -67,6 +67,7 @@ export function SyncPanel({ ids, copy, setBusy }: Props) {
             : '正在撤回…',
         )
         await api('sync', 'POST', {
+          target: plan?.target,
           op: state === 'update' ? 'replace' : op,
           key,
           hash,
@@ -239,7 +240,7 @@ export function SyncPanel({ ids, copy, setBusy }: Props) {
                     {chosen.some((i) => i.state === 'update')
                       ? '待更新图片会替换原链接的旧版本。'
                       : ''}
-                    上传后，任何知道链接的人都能访问所选 WebP 副本。
+                    上传后，任何知道链接的人都能访问所选图片。
                   </p>
                   <button
                     className="primary"

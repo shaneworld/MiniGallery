@@ -47,11 +47,43 @@ function clean(files: string[]) {
 export function digest(data: Buffer) {
   return createHash('sha256').update(data).digest('hex')
 }
+function sanitizeSvg(input: Buffer): Promise<Buffer> {
+  if (input.length > 4 * 1024 * 1024) throw new Invalid('SVG 不能超过 4 MiB')
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      'python3',
+      [
+        '-I',
+        join(import.meta.dirname, '../deploy/receiver.py'),
+        '--sanitize-svg',
+      ],
+      { encoding: 'buffer', timeout: 12000, maxBuffer: 4 * 1024 * 1024 },
+      (err, out) => {
+        if (err)
+          reject(
+            new Invalid(
+              err.code === 'ENOENT'
+                ? '处理 SVG 需要 Python 3'
+                : 'SVG 无效或含不支持的元素、脚本或外部资源',
+            ),
+          )
+        else resolve(out)
+      },
+    )
+    child.stdin?.on('error', () => reject(new Invalid('无法读取 SVG')))
+    child.stdin?.end(input)
+  })
+}
 async function encode(
   image: ReturnType<typeof sharp>,
   format: string,
   profile: Profile,
+  svg?: Buffer,
 ) {
+  if (svg) {
+    const { width, height } = await image.metadata()
+    return { data: svg, info: { width, height, size: svg.length } }
+  }
   const edge = profiles[profile].edge
   const render = image.clone().autoOrient()
   if (edge)
@@ -121,7 +153,11 @@ export function openStore(root = defaultRoot) {
   function paths(p: Pick<Photo, 'id' | 'format'>) {
     return {
       original: join(root, 'originals', p.id + '.' + p.format),
-      web: join(root, 'derivatives', p.id + '.webp'),
+      web: join(
+        root,
+        'derivatives',
+        p.id + (p.format === 'svg' ? '.svg' : '.webp'),
+      ),
       thumb: join(root, 'thumbnails', p.id + '.webp'),
     }
   }
@@ -213,14 +249,20 @@ export function openStore(root = defaultRoot) {
         clean([tmp + '.heic', tmp + '.png'])
       }
     }
+    const svg =
+      !heic && /^\s*</.test(raw.subarray(0, 4096).toString('utf8'))
+        ? await sanitizeSvg(raw)
+        : undefined
+    if (svg) input = svg
     const magic = input.toString('ascii', 0, 12)
     if (!(
+      svg ||
       (input.readUInt8(0) === 255 && input[1] === 216) ||
       (input[0] === 137 && magic.slice(1, 4) === 'PNG') ||
       magic.slice(8) === 'WEBP' ||
       magic.slice(4) === 'ftypavif'
     ))
-      throw new Invalid('仅支持 JPEG、PNG、WebP、AVIF 和 HEIC 静态图片')
+      throw new Invalid('仅支持 JPEG、PNG、WebP、AVIF、SVG 和 HEIC 静态图片')
     const image = sharp(input, {
       limitInputPixels: pixelLimit,
       failOn: 'error',
@@ -228,10 +270,10 @@ export function openStore(root = defaultRoot) {
     const meta = await image.metadata().catch(() => {
       throw new Invalid('图片无法解码或超过 6000 万像素')
     })
-    const format = heic ? 'heic' : formats.get(meta.format)
+    const format = svg ? 'svg' : heic ? 'heic' : formats.get(meta.format)
     if (!format || (meta.pages || 1) > 1)
       throw new Invalid('不支持该格式或动图')
-    return { image, format, meta }
+    return { image, format, meta, svg }
   }
   async function ingest(
     raw: Buffer,
@@ -251,10 +293,10 @@ export function openStore(root = defaultRoot) {
     const title =
       name.slice(0, name.length - extname(name).length).slice(0, 160) ||
       '未命名'
-    const { image, format, meta } = await decode(raw)
+    const { image, format, meta, svg } = await decode(raw)
     const size = meta.autoOrient
     const [web, thumb] = await Promise.all([
-      encode(image, format, 'hd'),
+      encode(image, format, 'hd', svg),
       image
         .clone()
         .autoOrient()
@@ -314,20 +356,21 @@ export function openStore(root = defaultRoot) {
           .get(p.id)
         if (!record || digest(raw) !== record.hash)
           throw new Invalid('原图已变化，已停止发布')
-        const { image, format, meta } = await decode(raw)
+        const { image, format, meta, svg } = await decode(raw)
         if (
+          !svg &&
           !profiles[profile].edge &&
           Math.max(meta.width, meta.height) > 16383
         )
           throw new Invalid('WebP 单边上限为 16383 px，请选择高清或标准')
-        const { data, info } = await encode(image, format, profile)
+        const { data, info } = await encode(image, format, profile, svg)
         const d = new Date(p.created)
         const key =
           p.published ||
           [
             d.getFullYear(),
             String(d.getMonth() + 1).padStart(2, '0'),
-            p.id + '.webp',
+            p.id + (svg ? '.svg' : '.webp'),
           ].join('/')
         const file = join(stage, p.id)
         writeFileSync(file, data)

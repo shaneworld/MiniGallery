@@ -31,7 +31,11 @@ export function exportBlog(
     : store.library().photos.filter((p) => p.published && !p.deleted)
   const files = photos.map((p) => {
     const key = p.published
-    if (p.deleted || !key || !/^\d{4}\/\d{2}\/[a-f0-9-]+\.webp$/.test(key))
+    if (
+      p.deleted ||
+      !key ||
+      !/^\d{4}\/\d{2}\/[a-f0-9-]+\.(?:webp|svg)$/.test(key)
+    )
       throw new Invalid('图片尚未发布或已撤回')
     const source = join(store.root, 'published', key)
     if (!lstatSync(source).isFile()) throw new Invalid('发布文件异常')

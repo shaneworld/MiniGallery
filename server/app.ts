@@ -1,8 +1,16 @@
-import { configuredRemote, planSync, syncOne, type Remote } from './remote.ts'
-import type { SyncChange } from '../src/model.ts'
+import {
+  connection,
+  sshRemote,
+  saveConnection,
+  configuredRemote,
+  planSync,
+  syncOne,
+  type Remote,
+} from './remote.ts'
+import type { Connection, SyncChange } from '../src/model.ts'
 import { homedir } from 'node:os'
 import { exportBlog } from './export.ts'
-import Fastify from 'fastify'
+import Fastify, { type FastifyReply } from 'fastify'
 import multipart from '@fastify/multipart'
 import serve from '@fastify/static'
 import { createReadStream, existsSync } from 'node:fs'
@@ -10,6 +18,16 @@ import { join, resolve } from 'node:path'
 import { Invalid, maxSize, openStore } from './store.ts'
 import type { Action, Photo } from '../src/model.ts'
 
+function imageType(res: FastifyReply, svg: boolean) {
+  if (svg)
+    return res
+      .type('image/svg+xml')
+      .header(
+        'Content-Security-Policy',
+        "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      )
+  return res.type('image/webp')
+}
 export function makeApp(
   root?: string,
   port = 8760,
@@ -59,6 +77,25 @@ export function makeApp(
     exportBlog(store, blog, req.body?.ids ?? []),
   )
   app.get('/api/library', async () => library())
+  const configurable = !root && !process.env.MINIGALLERY_ROOT
+  app.get('/api/connection', async () => ({
+    configurable,
+    settings: remote?.connection,
+  }))
+  app.post<{ Body: { settings: Connection; save: boolean } }>(
+    '/api/connection',
+    async (req) => {
+      if (!configurable) throw new Invalid('独立测试图库已停用服务器设置')
+      const settings = connection(req.body?.settings)
+      const candidate = sshRemote(settings)
+      const count = Object.keys(await candidate.list()).length
+      if (req.body.save === true) {
+        saveConnection(settings)
+        remote = candidate
+      }
+      return { settings, count }
+    },
+  )
   app.post('/api/sync/plan', async () => {
     if (!remote) throw new Invalid('未配置公网同步')
     return planSync(store, remote)
@@ -113,7 +150,7 @@ export function makeApp(
             "attachment; filename*=UTF-8''" + encodeURIComponent(p.name),
           )
           .type('application/octet-stream')
-      } else res.type('image/webp')
+      } else imageType(res, kind === 'web' && p.format === 'svg')
       return res.send(
         createReadStream(store.paths(p)[kind as 'thumb' | 'web' | 'original']),
       )
@@ -127,9 +164,9 @@ export function makeApp(
         .get(key)
     )
       return res.code(404).send()
-    return res
-      .type('image/webp')
-      .send(createReadStream(join(store.root, 'published', key)))
+    return imageType(res, key.endsWith('.svg')).send(
+      createReadStream(join(store.root, 'published', key)),
+    )
   })
   return app
 }

@@ -55,8 +55,9 @@ export interface SyncItem {
   bytes?: number
   id?: string
 }
-export type SyncPlan = { base: string; items: SyncItem[] }
+export type SyncPlan = { target?: string; base: string; items: SyncItem[] }
 export type SyncChange = {
+  target?: string
   op: 'put' | 'withdraw' | 'replace'
   previous?: string
   key: string
@@ -86,3 +87,9 @@ export const profiles = {
   },
 } as const
 export type Profile = keyof typeof profiles
+
+export interface Connection {
+  host: string
+  port: number
+  base: string
+}

@@ -1095,3 +1095,49 @@ dialog:has(.sync-panel) {
   font-weight: 500;
   color: var(--green);
 }
+dialog:has(.connection) {
+  width: min(480px, 94vw);
+}
+.connection {
+  display: grid;
+  gap: 12px;
+  border-block: 1px solid var(--edge);
+  padding: 18px 0;
+  font-size: 13px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.connection h3,
+.connection [role='status'] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.connection h3 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.connection-host {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 88px;
+  gap: 12px;
+}
+.connection p {
+  color: var(--low);
+  line-height: 1.65;
+}
+.connection [role='alert'] {
+  color: var(--bad);
+}
+.connection [role='status'] {
+  color: var(--green);
+}
+@media (max-width: 460px) {
+  dialog:has(.connection) .dialog-inner {
+    padding: 20px;
+  }
+  .connection-host {
+    grid-template-columns: minmax(0, 1fr) 74px;
+  }
+}
