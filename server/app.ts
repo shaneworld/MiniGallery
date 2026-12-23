@@ -1,0 +1,119 @@
+import { homedir } from 'node:os'
+import { exportBlog } from './export.ts'
+import Fastify from 'fastify'
+import multipart from '@fastify/multipart'
+import serve from '@fastify/static'
+import { createReadStream, existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { Invalid, maxSize, openStore } from './store.ts'
+import type { Action, Photo } from '../src/model.ts'
+
+export function makeApp(
+  root?: string,
+  port = 8760,
+  blog = join(homedir(), 'Blog'),
+) {
+  const store = openStore(root)
+  const app = Fastify({ bodyLimit: 512 * 1024 })
+  const hosts = new Set(['127.0.0.1:' + port, 'localhost:' + port])
+  app.addHook('onClose', async () => store.db.close())
+  app.addHook('onRequest', async (req, res) => {
+    res
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Cache-Control', 'no-store')
+      .header('Cross-Origin-Resource-Policy', 'same-origin')
+      .header(
+        'Content-Security-Policy',
+        "default-src 'self'; script-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
+      )
+    if (
+      !hosts.has(req.host) ||
+      (req.headers.origin && req.headers.origin !== 'http://' + req.host) ||
+      req.headers['sec-fetch-site'] === 'cross-site' ||
+      (!['GET', 'HEAD'].includes(req.method) &&
+        req.headers['x-minigallery'] !== '1')
+    ) {
+      return res.code(403).send({ error: '仅允许本机同源访问' })
+    }
+  })
+  app.setErrorHandler((err: Error & { statusCode?: number }, _req, res) => {
+    if (err instanceof Invalid)
+      return res.code(400).send({ error: err.message })
+    if (err.statusCode === 413)
+      return res.code(413).send({ error: '单张图片不得超过 40 MB' })
+    if (err.statusCode && err.statusCode < 500)
+      return res.code(err.statusCode).send({ error: '请求无效' })
+    console.error(err)
+    return res.code(500).send({ error: '操作失败，请检查本地存储及服务日志' })
+  })
+  app.register(multipart, { limits: { files: 1, fileSize: maxSize, parts: 2 } })
+  const dist = resolve(import.meta.dirname, '../dist')
+  if (existsSync(dist)) app.register(serve, { root: dist, cacheControl: false })
+  app.post<{ Body: { ids: string[] } }>('/api/export', async (req) =>
+    exportBlog(store, blog, req.body?.ids ?? []),
+  )
+  app.get('/api/library', async () => store.library())
+  app.post<{ Querystring: { album?: string } }>('/api/upload', async (req) => {
+    const file = await req.file()
+    if (!file) throw new Invalid('请选择文件')
+    return store.ingest(await file.toBuffer(), file.filename, req.query.album)
+  })
+  app.post<{ Body: { name: string; id?: string } }>(
+    '/api/albums',
+    async (req) => {
+      store.album(req.body.name, req.body.id)
+      return store.library()
+    },
+  )
+  app.delete<{ Params: { id: string } }>('/api/albums/:id', async (req) => {
+    store.removeAlbum(req.params.id)
+    return store.library()
+  })
+  app.patch<{ Params: { id: string }; Body: Partial<Photo> }>(
+    '/api/photos/:id',
+    async (req) => {
+      store.edit(req.params.id, req.body)
+      return store.library()
+    },
+  )
+  app.post<{ Body: { ids: string[]; action: Action; value?: unknown } }>(
+    '/api/actions',
+    async (req) => {
+      store.apply(req.body.ids, req.body.action, req.body.value)
+      return store.library()
+    },
+  )
+  app.get<{ Params: { id: string; kind: string } }>(
+    '/api/media/:id/:kind',
+    async (req, res) => {
+      const { id, kind } = req.params
+      if (!['thumb', 'web', 'original'].includes(kind))
+        return res.code(404).send()
+      const p = store.get(id)
+      if (kind === 'original') {
+        res
+          .header(
+            'Content-Disposition',
+            "attachment; filename*=UTF-8''" + encodeURIComponent(p.name),
+          )
+          .type('application/octet-stream')
+      } else res.type('image/webp')
+      return res.send(
+        createReadStream(store.paths(p)[kind as 'thumb' | 'web' | 'original']),
+      )
+    },
+  )
+  app.get<{ Params: { '*': string } }>('/gallery/*', async (req, res) => {
+    const key = req.params['*']
+    if (
+      !store.db
+        .prepare('SELECT 1 FROM photos WHERE published=? AND deleted IS NULL')
+        .get(key)
+    )
+      return res.code(404).send()
+    return res
+      .type('image/webp')
+      .send(createReadStream(join(store.root, 'published', key)))
+  })
+  return app
+}

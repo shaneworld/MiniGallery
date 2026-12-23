@@ -1,0 +1,27 @@
+node_modules/
+dist/
+.DS_Store
+.env*
+*.log
+*.sqlite*
+coverage/
+!.env.example
+*.tsbuildinfo
+__pycache__/
+*.pyc
+*.pem
+*.key
+*.p12
+*.db
+*.db-*
+
+# Local storage, including custom roots inside the checkout
+/Gallery/
+/data/
+originals/
+derivatives/
+thumbnails/
+published/
+database/
+backups/
+/temp/
